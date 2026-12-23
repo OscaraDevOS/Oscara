@@ -1,0 +1,23 @@
+#!/bin/sh
+# One extra sink probe at logout. systemd bounds the entire stop operation.
+case "${1:-}" in
+    in) retries=16; wait=.6 ;;
+    out) retries=1; wait=1.25 ;;
+    *) exit 2 ;;
+esac
+while :; do
+    test ! -e "$HOME/.config/oscara/silent" || exit 0
+    if level=$(timeout -k .1 "$wait" wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null); then
+        case "$level" in *MUTED*|""|"Volume: 0.00") exit 0 ;; esac
+        if ! timeout -k .1 3.5 pw-play --latency=100ms --volume=0.56 "/usr/share/oscara/$1.wav"; then
+            echo "Oscara $1 chime playback failed or timed out" >&2
+        fi
+        exit 0
+    fi
+    if [ "$retries" -le 0 ]; then
+        echo "Oscara $1 chime skipped: no response from the audio sink" >&2
+        exit 0
+    fi
+    retries=$((retries-1))
+    sleep .15
+done

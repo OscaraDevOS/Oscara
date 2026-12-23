@@ -7,9 +7,15 @@ Oscara -- Remember the era when your computer used to feel alive? We're pairing 
 
 Oscara brings glass window frames, a sunlit Start orb and an aquatic desktop to 64-bit PCs. It uses Debian 13 and Xfce. The builds here are **test releases**. Start with a disposable virtual machine, two CPU cores, 4 GB of memory and no personal drives attached. Choose **Try Oscara OS**. Live changes typically disappear after shutdown. The installer can erase data.
 
+## How Oscara releases are named
+
+**Stage and number.** Alpha builds explore new ideas. Beta builds bring them together for testing. The number identifies a milestone within that stage. An improvement letter stays attached to the original milestone. **Beta 8E** is the improved Beta 8 release. **Beta 9I** is the improved Beta 9 release, with **I for Improvements**. Some older Beta 8E filenames still contain `8.1`.
+
+**Codenames.** A codename describes a release’s design direction. Beta 7 is **Renaissance**. Beta 8 and 8E share **Aquamarine**. Beta 9I uses its milestone name until a codename is chosen.
+
 ## App guide
 
-This guide covers the Beta 8E desktop. Beta 7 introduced the Renaissance tools, Beta 8 added the Aquamarine apps and Beta 8E added device and notification controls. Names can vary by build. Press **Super** or **Alt+F1** to find apps. If Game Center, Bridge or Boost is hidden, switch from Lite to Complete in Personalize.
+This guide covers the Beta 8E desktop and the additions in Beta 9I. Beta 7 introduced the Renaissance tools, Beta 8 added the Aquamarine apps and Beta 8E added device and notification controls. Names can vary by build. Press **Super** or **Alt+F1** to find apps. If Game Center, Bridge or Boost is hidden, switch from Lite to Complete in Personalize.
 
 ### Everyday apps
 
@@ -72,7 +78,7 @@ This guide covers the Beta 8E desktop. Beta 7 introduced the Renaissance tools, 
 
 The Store offers **AisleRiot** for solitaire, **Mines** for logic puzzles, **SuperTux** for platform gaming, **GIMP** for photo editing, **Inkscape** for vector drawing, **LibreOffice Writer** for documents, **VLC** for media, **Archive Manager** for compressed files and **Flatpak** for sandboxed apps.
 
-The separate Beta 9 Portal project adds **Steam** for PC game libraries, **Prism Launcher** for Minecraft Java with a licensed account, and **Sober** for experimental Roblox compatibility. Bridge can also manage personal Flatpaks including **LibreOffice** for office work, **GIMP** and **VLC**. These Portal changes are outside the Beta 8E ISO. Third-party services and games need their own accounts and may change compatibility.
+Beta 9I integrates Aero Game Center and Bridge. They add **Steam** for PC game libraries, **Prism Launcher** for Minecraft Java with a licensed account, and **Sober** for experimental Roblox compatibility. Bridge can also manage personal Flatpaks including **LibreOffice** for office work, **GIMP** and **VLC**. These Portal changes are outside the Beta 8E ISO. Third-party services and games need their own accounts and may change compatibility.
 
 ## Test safely
 
@@ -85,6 +91,8 @@ When reporting a problem, include the release, hardware model, boot method, repr
 ## Aero Game Center • Beta 9 add-on
 
 ![Game Center with library filters and three Flathub downloads](docs/game-center.png)
+
+**Beta 9I already includes these apps.** The add-on below is for the earlier Beta 9 build.
 
 [Download Game Center and Bridge](https://oscaradevos.github.io/Oscara/Oscara-Aero-Game-Center.zip). On an installed Beta 9 desktop, extract the ZIP, enter the Oscara-Portal folder and run `python3 install.py` as your desktop user. Find **Oscara Game Center (Portal)** in Applications. Use `python3 install.py --remove` to remove the add-on.
 

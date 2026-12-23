@@ -1,0 +1,554 @@
+#!/usr/bin/python3
+"""Oscara Renaissance desktop applications, loaded only when opened."""
+import os
+import sys
+sys.dont_write_bytecode = True
+sys.path.append("/usr/lib/oscara")
+from core import (APPS, CATALOG, CONFIG, LIB, SOBER, STATE, backup, cpu,
+                  game_time, graphics, memory, output, package,
+                  profile, read, run_game, save, temperature, terminal)
+from pathlib import Path
+import json
+import shutil
+import subprocess
+
+mode = sys.argv[1] if len(sys.argv)>1 else 'personalize'
+if mode == 'profile':
+    profile(sys.argv[2])
+    sys.exit()
+if mode == 'play':
+    sys.exit(run_game(sys.argv[2],sys.argv[3:]))
+HERE = Path(__file__).resolve()
+if mode in ('games','bridge','get-flatpak','get-sober') or __name__!='__main__':
+    import portal
+if mode in ('get-sober','get-flatpak'):
+    try:
+        sys.exit(portal.install(SOBER if mode=='get-sober' else sys.argv[2]))
+    except (ValueError, OSError, RuntimeError, LookupError, EOFError, subprocess.SubprocessError) as exc:
+        sys.exit('Installation stopped • '+str(exc))
+
+import gi
+gi.require_version('Gtk','3.0')
+gi.require_version('Gdk','3.0')
+from gi.repository import Gio, GLib, Gtk, Gdk, GdkPixbuf
+import threading
+
+def call(*cmd):
+    return subprocess.Popen(cmd)
+
+def launch(name):
+    return call(HERE if name in ('bridge','games') else LIB/'renaissance',name)
+
+def check(*cmd):
+    result = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or 'The operation could not be completed.')
+    return result.stdout
+
+CSS = b"""
+.rise { background-image: linear-gradient(124deg, #075387, #199DDD 50%, #14849d 82%, #549f47); }
+.rise label { color: white; text-shadow: 0 1px 2px #065683; }
+.rise .shine { background-image: linear-gradient(to bottom, rgba(255,255,255,.31), rgba(180,243,255,.11) 48%, rgba(0,33,90,.12) 49%,transparent); border-bottom: 2px solid #73D64F; }
+.rise-action { border-radius: 6px; padding: 6px 12px; }
+.rise-action:hover { box-shadow: inset 0 1px white, 0 0 3px #199DDD; }
+.rise-row { border-bottom: 1px solid alpha(currentColor,.14); padding: 6px 2px; }
+.rise-status { padding: 8px 16px; background-color: alpha(#199DDD,.13); }
+"""
+CSS+=b"""
+.ocean {background-image:linear-gradient(125deg,#071f3b,#064876 62%,#127895);}
+.ocean label {color:#e5faff;}
+.ocean .rise-row {border:0;}
+.ocean button {color:white;border:1px solid #7fd2ed;border-radius:7px;background-image:linear-gradient(#428dc0,#256a9b 49%,#075384 51%,#148bbb);box-shadow:inset 0 1px white; text-shadow:0 1px #123a54;}
+.ocean button:hover,.ocean button:checked {background-image:linear-gradient(#6fdafa,#138ab4 50%,#02689d 52%,#20b8dd);}
+.ocean .shelf {background-color:rgba(1,24,52,.55);border:1px solid #4892b5;border-radius:12px;padding:12px;}
+.ocean .cover {background-image:linear-gradient(#3877a4,#143f65 46%,#103556);border:1px solid #75c4e4;border-radius:10px;padding:10px;}
+.ocean .cover:hover {border-color:#ceffff;box-shadow:0 0 6px #39bbee;}
+.ocean .cover button {background-image:linear-gradient(#adf676,#70c342 48%,#418b23 50%,#65b936);border-color:#ceff95;font-weight:bold;}
+.ocean .cover button:hover {background-image:linear-gradient(#91ee62,#489f2b);}
+.ocean .rise-status {background-color:#073454;}
+"""
+
+def artwork(i):
+    colors=[('#5eeaf9','#0463cb'),('#4385cd','#061c51'),('#adf978','#148273')]
+    light,dark=colors[i]
+    motif=[
+      '<g transform="rotate(16 85 49)"><path fill="#0252af" d="M56 25h57v57H56z"/><path fill="white" fill-rule="evenodd" d="M56 20h57v57H56z M76 40h17v17H76z"/></g>',
+      '<path d="M32 50L72 68L108 33" stroke="#cff5ff" stroke-width="12" fill="none"/><g fill="#123764" stroke="white" stroke-width="6"><circle cx="108" cy="33" r="20"/><circle cx="72" cy="68" r="12"/></g>',
+      '<path fill="#6e371b" d="M49 32l36 16 36-16v35L85 85 49 67z"/><path fill="#a96130" d="M49 32l36 16v37L49 67z"/><path fill="#438717" d="M49 32l36 16 36-16v13L85 62 49 45z"/><path fill="#b4fa54" d="M49 32l36-17 36 17-36 17z"/>'][i]
+    svg=f"""<svg xmlns="http://www.w3.org/2000/svg" width="170" height="100">
+    <defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="{light}"/><stop offset="1" stop-color="{dark}"/></linearGradient>
+    <radialGradient id="bubble"><stop offset=".7" stop-color="white" stop-opacity=".05"/><stop offset="1" stop-color="white" stop-opacity=".85"/></radialGradient></defs>
+    <rect width="170" height="100" rx="7" fill="url(#sky)"/>
+    <path d="M1 73Q66 120 169 46Q112 106 1 96" fill="#caffff" opacity=".42"/>
+    <path d="M1 79Q85 109 169 55" fill="none" stroke="white" opacity=".8"/>
+    <g fill="url(#bubble)"><circle cx="22" cy="25" r="11"/><circle cx="143" cy="64" r="17"/><circle cx="151" cy="22" r="5"/></g>
+    {motif}<path d="M2 6Q3 1 8 1H163Q168 1 168 8V22Q90 58 2 40Z" fill="white" opacity=".19"/></svg>"""
+    loader=GdkPixbuf.PixbufLoader.new_with_type('svg')
+    loader.write(svg.encode())
+    loader.close()
+    return Gtk.Image.new_from_pixbuf(loader.get_pixbuf())
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title='Oscara '+APPS[mode])
+        self.set_icon_name('oscara-'+mode)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        meter = mode=='widget'
+        self.set_default_size(*((262,148) if meter else (650,510)))
+        if mode=='games':
+            self.get_style_context().add_class('ocean')
+            self.set_default_size(898,520)
+        self.live = 'boot=live' in read('/proc/cmdline').split()
+        css = Gtk.CssProvider()
+        css.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(self.get_screen(),css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        layout=Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.add(layout)
+        self.status=Gtk.Label(xalign=0,wrap=True,max_width_chars=64,selectable=True)
+        self.status.get_style_context().add_class('rise-status')
+        if not meter:
+            banner=Gtk.Box()
+            banner.get_style_context().add_class('rise')
+            hero=Gtk.Box(spacing=14)
+            hero.get_style_context().add_class('shine')
+            banner.pack_start(hero,True,True,0)
+            logo=Gtk.Image.new_from_icon_name('oscara-'+mode,Gtk.IconSize.DIALOG)
+            if mode=='games' and (HERE.parent/'oscara-games.svg').is_file():
+                logo=Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(str(HERE.parent/'oscara-games.svg'),48,48,True))
+            logo.set_pixel_size(48)
+            logo.set_margin_top(12)
+            logo.set_margin_bottom(12)
+            hero.pack_start(logo,False,False,16)
+            heading=Gtk.Label(xalign=0)
+            heading.set_markup('<span size="x-large" weight="bold">Oscara '+APPS[mode]+'</span>')
+            hero.pack_start(heading,True,True,0)
+            layout.pack_start(banner,False,False,0)
+        self.body=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=9,margin=16)
+        scroll=Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.AUTOMATIC,Gtk.PolicyType.AUTOMATIC)
+        scroll.add(self.body)
+        layout.pack_start(scroll,True,True,0)
+        layout.pack_end(self.status,False,False,0)
+        self.timer=None
+        self.connect('destroy',self.stop)
+        self.populate()
+
+    def stop(self,*args):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer=None
+
+    def populate(self):
+        self.stop()
+        for child in self.body.get_children(): child.destroy()
+        self.say('')
+        getattr(self,mode)()
+        self.show_all()
+        self.status.set_visible(bool(self.status.get_text()))
+
+    def say(self,message):
+        self.status.set_text(message)
+        self.status.set_visible(bool(message))
+
+    def note(self,text):
+        label=Gtk.Label(label=text,xalign=0,wrap=True,max_width_chars=62,selectable=True)
+        self.body.pack_start(label,False,False,0)
+        return label
+
+    def row(self,label,*actions):
+        line=Gtk.Box(spacing=7)
+        line.get_style_context().add_class('rise-row')
+        self.body.pack_start(line,False,False,0)
+        if label:
+            text=Gtk.Label(label=label,xalign=0,wrap=True,max_width_chars=41)
+            line.pack_start(text,True,True,0)
+        for caption,fn in actions:
+            button=Gtk.Button(label=caption)
+            button.get_style_context().add_class('rise-action')
+            button.connect('clicked',self.perform,fn)
+            line.pack_start(button,not label,True,0)
+        return line
+
+    def perform(self,button,fn):
+        try:
+            value=fn()
+            if isinstance(value,subprocess.Popen) and value.args[0]=='xfce4-terminal':
+                self.say('Review the terminal output. Close that window to refresh this page.')
+                self.work(lambda: value.wait(),lambda _:self.populate())
+        except Exception as e:
+            self.say(str(e))
+
+    def work(self,fn,done):
+        def finish(result,error):
+            if self.get_application() is None:
+                return
+            self.body.set_sensitive(True)
+            if error: self.say(error)
+            else: done(result)
+        def task():
+            try: result=fn()
+            except Exception as e: GLib.idle_add(finish,None,str(e))
+            else: GLib.idle_add(finish,result,None)
+        self.body.set_sensitive(False)
+        threading.Thread(target=task,daemon=True).start()
+
+    def store(self):
+        if self.live: self.note('Live USB • Changes use RAM and expire on restart. Check available space before installing.')
+        self.row('Debian software',('All packages',lambda:call('synaptic-pkexec')),
+                 ('Updates',lambda:launch('updates')))
+        search=Gtk.SearchEntry(placeholder_text='Find apps and games')
+        self.body.pack_start(search,False,False,0)
+        rows = {}
+        def filter_rows(entry):
+            for key, row in rows.items():
+                row.set_visible(entry.get_text().casefold() in key)
+        search.connect('changed', filter_rows)
+
+        def installed_packages():
+            # Query the local database once, off the GTK thread.
+            result = check('dpkg-query', '-W', '-f=${Package} ${db:Status-Status}\\n')
+            return {line.split()[0] for line in result.splitlines() if line.endswith(' installed')}
+
+        def populate_catalog(packages):
+            for pkg, (name, desc) in CATALOG.items():
+                action = 'remove' if pkg in packages else 'install'
+                row = self.row(name+'\n'+desc,
+                    (action.title(), lambda p=pkg, a=action: package(a,p)))
+                rows[(name+' '+desc+' '+pkg).casefold()] = row
+                row.show_all()
+            filter_rows(search)
+        self.work(installed_packages, populate_catalog)
+
+    def updates(self):
+        self.note(next((s.split('=',1)[1].strip('"') for s in read('/etc/oscara-release').splitlines()
+                        if s.startswith('PRETTY_NAME=')),'Oscara')+'  ·  Linux '+os.uname().release)
+        self.note('Signed Debian packages only. Oscara releases are separate ISO updates.')
+        self.row('Debian security and package updates',('Check',lambda:package('refresh')),
+                 ('Upgrade',lambda:package('upgrade')))
+        self.row('Interrupted installation',('Recovery guide',lambda:call('/usr/bin/python3','/usr/share/oscara/recovery.py','--updates')))
+        if self.live: self.say('A live boot has temporary storage. Use an installed system for lasting updates.')
+        self.note('Recent APT transactions')
+        import glob,gzip
+        def modified(path):
+            try: return os.path.getmtime(path)
+            except OSError: return 0
+        logs=sorted(glob.glob('/var/log/apt/history.log*'),key=modified,reverse=True)
+        history=[]
+        for path in logs[:3]:
+            try:
+                with (gzip.open if path.endswith('.gz') else open)(path,'rt',errors='replace') as file:
+                    entries=file.read().split('Start-Date: ')
+                for entry in reversed(entries[1:]):
+                    if not entry.strip(): continue
+                    details=[s[:135] for s in entry.splitlines() if s.startswith(('Install:', 'Upgrade:', 'Remove:', 'Error:'))]
+                    history.append(entry.splitlines()[0]+'\n'+'\n'.join(details))
+            except (OSError, EOFError): continue
+        self.note('\n\n'.join(history[:8]) or 'No readable APT transactions yet.')
+
+    def boost(self):
+        short=mode=='widget'
+        cpu_label=self.note('')
+        bar=Gtk.LevelBar()
+        self.body.pack_start(bar,False,False,0)
+        mem=self.note('')
+        if not short:
+            gpu=self.note('')
+            disk=self.note('')
+            heat=self.note('')
+        last=cpu()
+        def sample():
+            nonlocal last
+            now=cpu()
+            d=now[0]-last[0]
+            if d:
+                load=max(0,min(1,1-(now[1]-last[1])/d))
+                cpu_label.set_text(f'Processor   {load*100:.1f}%')
+                bar.set_value(load)
+            last=now
+            used,total=memory()
+            mem.set_text(f'Memory   {used:,} / {total:,} MiB')
+            if short and not (CONFIG/'widget').exists():
+                self.timer=None
+                self.destroy()
+                return False
+            if not short:
+                gpu.set_text('Graphics   '+graphics())
+                info=shutil.disk_usage('/')
+                disk.set_text(f'Root volume   {info.free/2**30:.1f} GiB free of {info.total/2**30:.1f} GiB')
+                heat.set_text('Warmest sensor   '+temperature())
+            return True
+        cpu_label.set_text('Sampling processor…')
+        self.timer=GLib.timeout_add_seconds(2,sample)
+        if short:
+            self.stick()
+            self.set_keep_below(True)
+            self.set_skip_taskbar_hint(True)
+            self.move(30,50)
+            self.connect('delete-event',lambda *_:(CONFIG/'widget').unlink(missing_ok=True))
+            return
+        self.row('Activity',('Task Manager',lambda:call('xfce4-taskmanager')))
+        self.row('Reduce desktop effects',('Balanced Aero',lambda:self.effects('balanced')),
+                 ('Potato Mode',lambda:self.effects('potato')))
+        self.note('Samples every two seconds while open. No changes to processor speeds or thermal limits.')
+    widget=boost
+
+    def effects(self,level):
+        self.say('Applying desktop effects…')
+        self.work(lambda:check(LIB/'motion','--apply',level),
+                  lambda _: self.say('Effective motion • '+output('xfconf-query','-c','oscara','-p','/motion/effective')))
+
+    def sound(self):
+        sink='@DEFAULT_AUDIO_SINK@'
+        def change(value):
+            check('wpctl','set-volume',sink,value,'--limit','1.0')
+            self.populate()
+        def mute():
+            check('wpctl','set-mute',sink,'toggle')
+            self.populate()
+        volume=output('wpctl','get-volume',sink)
+        if volume:
+            self.row(volume,('−5%',lambda:change('5%-')),('+5%',lambda:change('5%+')),('Toggle mute',mute))
+            self.row('Listen',('Test sound',lambda:call('pw-play','/usr/share/oscara/in.wav')))
+        else:
+            self.note('No active PipeWire output. Check the audio device and try again.')
+        self.row('Available audio devices',('Refresh',self.populate))
+        self.note(output('wpctl','status','-n',fallback='PipeWire is unavailable.'))
+
+    def personalize(self):
+        active=read(CONFIG/'profile',read('/etc/oscara-profile','Live defaults'))
+        self.row('Profile • '+active.title(),('Lite',lambda:self.switch('lite')),('Complete',lambda:self.switch('complete')))
+        self.note('Lite hides Boost, games and Bridge and turns off effects, the meter and chimes. Complete restores the full menu, light theme, Aero and sounds.')
+        if self.live: self.say('Live changes reset on reboot. The VM installer defaults to Complete.')
+        self.row('Light, dark and reduced motion',('Appearance',lambda:call(LIB/'appearance')))
+        self.row('Wallpaper for all workspaces', ('Browse…', lambda:call('xfdesktop-settings')))
+        choices = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                              column_spacing=3, row_spacing=3, min_children_per_line=1,
+                              max_children_per_line=5)
+        self.body.pack_start(choices, False, False, 0)
+        for name in ('lagoon.jpg', 'estuary.jpg', 'tide.svg', 'dawn.svg', 'depths.svg'):
+            button = Gtk.Button(label=Path(name).stem.title())
+            image = Gtk.Image.new_from_file('/usr/share/oscara/wallpapers/'+name+'.png')
+            button.set_image(image)
+            button.set_image_position(Gtk.PositionType.TOP)
+            button.set_always_show_image(True)
+            button.connect('clicked', self.perform, lambda n=name:self.wall(n))
+            choices.add(button)
+        self.row('Accent for new GTK 3 windows',*[ (name,lambda c=color:self.accent(c)) for name,color in
+                 [('Sky','#199DDD'),('Lime','#73D64F'),('Aqua','#B4F3FF')] ])
+        for option,phrase in [('silent','Session chimes'),('widget','Desktop meter')]:
+            on=(CONFIG/option).exists() != (option=='silent')
+            self.row(phrase+' • '+('On' if on else 'Off'),('Turn off' if on else 'Turn on',lambda o=option:self.toggle(o)))
+
+    def switch(self,choice):
+        self.say('Applying profile…')
+        self.work(lambda:profile(choice),lambda _:self.populate())
+
+    def toggle(self,option):
+        path=CONFIG/option
+        if path.exists(): path.unlink()
+        else:
+            save(path,'1')
+            if option=='widget': launch('widget')
+        self.populate()
+
+    def wall(self,image):
+        props=check('xfconf-query','-c','xfce4-desktop','-l').splitlines()
+        keys=[key for key in props if key.startswith('/backdrop/') and key.endswith('/last-image')]
+        if not keys: raise RuntimeError('Use Browse to choose the monitor and background first.')
+        for key in keys:
+            check('xfconf-query','-c','xfce4-desktop','-p',key,'-s','/usr/share/backgrounds/oscara/'+image)
+        self.say('Wallpaper applied.')
+
+    def accent(self,color):
+        path=Path.home()/'.config/gtk-3.0/gtk.css'
+        if path.is_symlink(): raise ValueError('Your GTK stylesheet is a symbolic link. Edit its accent manually.')
+        marker='/* Oscara accent */'
+        css=path.read_text() if path.exists() else ''
+        rows=[r for r in css.splitlines() if not r.endswith(marker)]
+        rule='selection, treeview.view:selected, .rise-action:hover { background-color: '+color+'; color: #062940; } '
+        save(path,'\n'.join(rows+[rule+marker])+'\n')
+        self.say('Open a new GTK 3 app to see the accent.')
+
+    def backup(self):
+        self.note('Create a compressed copy of a folder. Choose another drive for a durable backup. Links stay links. The archive is unencrypted.')
+        inputs=[]
+        for title in ('Folder to copy','Save archive in'):
+            self.note(title)
+            chooser=Gtk.FileChooserButton(title=title,action=Gtk.FileChooserAction.SELECT_FOLDER)
+            self.body.pack_start(chooser,False,False,0)
+            inputs.append(chooser)
+        def begin():
+            paths=[item.get_filename() for item in inputs]
+            if not all(paths): raise ValueError('Choose both folders.')
+            self.say('Copying files… Keep this window open.')
+            self.work(lambda:backup(*paths),lambda name:self.say('Backup saved • '+name))
+        self.row('Archive format  ·  tar.gz',('Create backup',begin))
+        self.connect('delete-event',lambda *_:not self.body.get_sensitive())
+
+    def track(self,game,args):
+        subprocess.Popen([LIB/'renaissance','play',game,*args], start_new_session=True)
+        self.say('Launch requested. Refresh after the game exits to see playtime or check Bridge for errors.')
+
+    def games(self):
+        self.row('GAME LIBRARY',('Refresh',self.populate),('Store',lambda:launch('store')),
+                 ('Bridge',lambda:launch('bridge')),('Performance',lambda:launch('boost')))
+        if self.live: self.note('Live USB • Downloads use temporary storage and can exhaust RAM.')
+        self.work(portal.installed,self.show_games)
+
+    def get_game(self,key):
+        return terminal('Install '+portal.CATALOG[key][0],HERE,'get-flatpak',key)
+
+    def download(self,key):
+        title,notice,_=portal.CATALOG[key]
+        self.row(title+' • Flathub\n'+notice,('Install',lambda:self.get_game(key)))
+
+    def show_games(self,installed):
+        shelf=Gtk.Box(spacing=14)
+        self.body.pack_start(shelf,False,False,0)
+        side=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10)
+        side.get_style_context().add_class('shelf')
+        shelf.pack_start(side,False,False,0)
+        search=Gtk.SearchEntry(placeholder_text='Find a game',width_chars=14)
+        side.pack_start(search,False,False,0)
+        cards=Gtk.Box(spacing=10,homogeneous=True)
+        shelf.pack_start(cards,True,True,0)
+        entries=[]
+        for i,key in enumerate(portal.GAMES):
+            title,notice,_=portal.CATALOG[key]
+            card=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
+            card.get_style_context().add_class('cover')
+            cards.pack_start(card,True,True,0)
+            card.pack_start(artwork(i),False,False,0)
+            present=key in installed
+            title=['Sober','Steam','Minecraft Java'][i]
+            name=Gtk.Label(xalign=0)
+            name.set_markup('<big><b>'+title+'</b></big>')
+            card.pack_start(name,False,False,0)
+            if present:
+                seconds=int(read(game_time(key),'0'))
+                note=f'Installed  •  {seconds//60} min {seconds%60} s'
+            else:
+                note=['Roblox compatibility • Experimental','Community Flatpak • Steam account required','Prism Launcher • Requires Java Edition ownership'][i]
+            card.pack_start(Gtk.Label(label=note,xalign=0,yalign=0,wrap=True,max_width_chars=20),True,True,0)
+            button=Gtk.Button(label='Play' if present else 'Install')
+            button.set_tooltip_text(notice)
+            button.connect('clicked',self.perform,(lambda k=key:self.track(k,portal.arguments(k))) if present else (lambda k=key:self.get_game(k)))
+            card.pack_start(button,False,False,0)
+            entries.append((card,title+' '+notice,present))
+        start=len(self.body.get_children())
+        for info in sorted(Gio.AppInfo.get_all(),key=lambda a:a.get_name()):
+            if not isinstance(info,Gio.DesktopAppInfo) or not info.should_show(): continue
+            key=info.get_id() or ''
+            if key.startswith('oscara-') or 'Game' not in (info.get_categories() or '').split(';'): continue
+            app_id=info.get_string('X-Flatpak') or key.removesuffix('.desktop')
+            if app_id in installed:
+                if app_id not in portal.GAMES:
+                    self.game(info.get_name(),app_id,None)
+                continue
+            try: args=GLib.shell_parse_argv(info.get_string('Exec') or '')[1]
+            except GLib.Error: args=[]
+            args=[arg for arg in args if arg not in ('%u','%U','%F','%f')]
+            if not args or any('%' in arg for arg in args) or info.get_boolean('Terminal') or info.get_string('Path') or info.get_boolean('DBusActivatable'):
+                self.row(info.get_name()+' • untracked',('Open',lambda a=info:a.launch([],None)))
+            else: self.game(info.get_name(),key,args)
+        for row in self.body.get_children()[start:]:
+            entries.append((row,row.get_children()[0].get_text(),True))
+        empty=self.note('No matching games. Try a different search or filter.')
+        self.note('Downloads come from Flathub. Playtime measures launcher sessions. Refresh after closing a game.')
+        filters=[]
+        def update(*args):
+            index=next((i for i,b in enumerate(filters) if b.get_active()),0)
+            query=search.get_text().strip().casefold()
+            for item,title,present in entries:
+                item.set_visible((index==0 or present==(index==1)) and query in title.casefold())
+            empty.set_visible(not any(item.get_visible() for item,_,_ in entries))
+        for title in ['All games','Installed','Discover']:
+            button=Gtk.RadioButton.new_with_label_from_widget(filters[0] if filters else None,title)
+            button.set_mode(False)
+            filters.append(button)
+            side.pack_start(button,False,False,0)
+            button.connect('toggled',update)
+        search.connect('changed',update)
+        self.body.show_all()
+        update()
+
+    def game(self,name,key,args):
+        seconds=int(read(game_time(key),'0'))
+        self.row(f'{name}   ·   {seconds//60} min {seconds%60} s',('Play',lambda:self.track(key,portal.arguments(key) if args is None else args)))
+
+    def bridge(self):
+        self.row('Apps and games • personal Flatpaks',('Refresh',self.populate),('Game Center',lambda:launch('games')))
+        self.note('Access limits apply only when launched here or from Game Center. Enabling a switch keeps the app’s existing permissions.')
+        if self.live: self.note('Live USB downloads use temporary storage and can exhaust RAM.')
+        if shutil.which('flatpak'):
+            self.row('All personal Flatpaks',('Repair',lambda:terminal('Repair user installation','flatpak','repair','--user')))
+        if (STATE/'last-crash.log').exists():
+            self.row('Latest game launch failure',('View log',lambda:call('mousepad',str(STATE/'last-crash.log'))))
+        self.work(portal.installed,self.show_bridge)
+
+    def show_bridge(self,installed):
+        for key in [key for key in portal.CATALOG if key not in portal.GAMES]+list(portal.GAMES)+sorted(installed.keys()-portal.CATALOG.keys()):
+            if key not in installed:
+                self.download(key)
+            else:
+                self.managed(key,portal.CATALOG[key][0] if key in portal.CATALOG else installed[key])
+        self.row('Sober • experimental Roblox support',('Provider notice',lambda:call('exo-open','https://sober.vinegarhq.org/')))
+        self.body.show_all()
+
+    def managed(self,key,title):
+        game=key in portal.GAMES
+        def start():
+            args=portal.arguments(key)
+            return self.track(key,args) if game else call(*args)
+        self.row(title,('Play' if game else 'Open',start),
+                 ('Update',lambda:terminal('Update '+title,'flatpak','update','--user',key)),
+                 ('Remove',lambda:terminal('Remove '+title,'flatpak','uninstall','--user',key)))
+        panel=Gtk.Expander(label='Access and diagnostics • '+key)
+        line=Gtk.Box(spacing=6)
+        panel.add(line)
+        self.body.pack_start(panel,False,False,0)
+        try:
+            options=portal.permissions(key)
+        except ValueError as error:
+            self.note(str(error))
+            self.row(title,('Reset permissions',lambda:(save(portal.settings(key),'{}'),self.populate())))
+            return
+        def changed(button,name):
+            try:
+                current=portal.permissions(key)
+                current[name]=button.get_active()
+                save(portal.settings(key),json.dumps(current))
+            except (ValueError,OSError) as exc:
+                self.populate()
+                self.say(str(exc))
+        for name,label in [('network','Network'),('gpu','GPU devices'),('audio','PulseAudio')]:
+            button=Gtk.CheckButton(label=label)
+            button.set_active(options[name])
+            button.connect('toggled',changed,name)
+            line.pack_start(button,False,False,0)
+        button=Gtk.Button(label='Diagnostics')
+        button.connect('clicked',self.perform,lambda:self.diag(key))
+        line.pack_end(button,False,False,0)
+
+    def diag(self,key=SOBER):
+        available=any(os.access(p,os.R_OK|os.W_OK) for p in Path('/dev/dri').glob('renderD*'))
+        flags=read('/proc/cpuinfo').split()
+        detail=[graphics(), 'DRI access • '+('Yes' if available else 'Unavailable'),
+                'SSE4.2 • '+('Yes' if 'sse4_2' in flags else 'Unavailable'),
+                output('flatpak','--version',fallback='Flatpak is not installed'),
+                output('flatpak','info','--user','--show-permissions',key,fallback='No per-user permissions found')]
+        dlg=Gtk.MessageDialog(transient_for=self,modal=True,buttons=Gtk.ButtonsType.CLOSE,text='Bridge diagnostics')
+        dlg.format_secondary_text('\n'.join(detail)[:1100])
+        dlg.run()
+        dlg.destroy()
+
+def activate(app):
+    window=app.get_active_window() or Window(app)
+    window.present()
+
+if __name__=='__main__':
+    if mode not in APPS: sys.exit('Unknown Oscara application')
+    suffix='.Portal' if HERE.parent!=LIB and mode in ('games','bridge') else ''
+    app=Gtk.Application(application_id='org.horizonware.Oscara.'+mode+suffix)
+    app.connect('activate',activate)
+    sys.exit(app.run([]))

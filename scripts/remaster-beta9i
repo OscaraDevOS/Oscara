@@ -1,0 +1,109 @@
+#!/bin/bash
+# Debian 13, rootless. Build from the confirmed Beta 8E binary for offline testing.
+set -euo pipefail
+umask 022
+if [ "$#" -ne 2 ] || [ "$(id -u)" = 0 ]; then
+  echo "Usage as a regular user: $0 BETA8E.iso NEW_DIRECTORY" >&2
+  exit 2
+fi
+repo=$(cd "$(dirname "$0")/.." && pwd)
+base=$(realpath "$1")
+printf '%s  %s\n' 4d0ee5db3736d979b09ecaac9988595a41cfb5923e5f75a89f95b01d3610b4f8 "$base" | sha256sum -c
+mkdir "$2"
+cd "$2"
+out=$PWD
+iso=oscara-os-1.0-beta.9I-amd64.iso
+work=$(mktemp -d "$out/.stage-XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+root=$work/root
+# The verified Beta 8E digest pins the byte offset and the metadata format.
+unsquashfs -processors 2 -o 21547008 -no-progress -no-xattrs -d root "$base"
+# A rootless extraction may drop special mode bits. Restore them explicitly.
+# Read only the pseudo-file header, without streaming the whole rootfs into awk.
+python3 - "$base" <<'PY'
+from pathlib import Path
+import os, re, subprocess, sys
+attrs = []
+records = 0
+with subprocess.Popen(['unsquashfs','-o','21547008','-processors','1','-pf','-',sys.argv[1]],
+                      stdout=subprocess.PIPE) as proc:
+    for raw in proc.stdout:
+        if raw.startswith(b'#'):
+            break
+        line = raw.decode().rstrip('\n')
+        records += 1
+        if ' x security.capability=' in line:
+            attrs.append(line)
+            continue
+        if ' L ' in line:
+            continue  # hard link to an inode already processed
+        match = re.fullmatch(r'(.+?) ([DRS]) [0-9]+ ([0-7]+) ([0-9]+) ([0-9]+)(?: .*)?',line)
+        if not match:
+            raise SystemExit('Unrecognized SquashFS metadata: '+line)
+        name, kind, mode, uid, gid = match.groups()
+        rel = Path('.' if name == '/' else name.replace(r'\ ', ' ').replace('\\\\','\\'))
+        if rel.is_absolute() or '..' in rel.parts:
+            raise SystemExit('Invalid path in source metadata')
+        if kind != 'S':
+            os.chmod(Path('root')/rel, int(mode,8), follow_symlinks=False)
+        if uid != '0' or gid != '0':
+            attrs.append(f'{name} m {mode} {uid} {gid}')
+    else:
+        raise SystemExit('Missing SquashFS metadata delimiter')
+    proc.stdout.close()
+if records != 47414 or not any(' x security.capability=' in line for line in attrs):
+    raise SystemExit('Unexpected Beta 8E SquashFS metadata')
+Path('attrs').write_text('\n'.join(attrs)+'\n')
+PY
+sed -i 's/Beta 9/Beta 9I/g' root/etc/issue
+overlay=$repo/config/beta9/rootfs
+while IFS= read -r -d '' file; do
+    mode=644
+    if test -x "$file"; then mode=755; fi
+    install -Dm"$mode" "$file" "$root/${file#"$overlay"/}"
+done < <(find "$overlay" -type f ! -name '*.pyc' -print0)
+for hook in "$repo"/config/beta9/hooks/*.sh; do
+    sh "$hook" "$root"
+done
+sed -i 's/1\.0-beta\.8\.1/1.0-beta.9I/g;s/Aquamarine — Private Beta 8\.1/Private Beta 9I/' root/etc/oscara-release root/etc/issue
+grep -Fxq 'VERSION="1.0-beta.9I"' root/etc/oscara-release
+sed -i 's/Beta 9 /Beta 9I /g;s/Private preview/Preview/g;s/Private Beta 9I/Beta 9I/g' root/usr/share/oscara/{welcome.py,recovery_report.py} root/etc/xdg/fastfetch/config.jsonc root/etc/{issue,oscara-release}
+test -f root/usr/lib/oscara/portal.py
+test -z "$(dpkg --root="$root" --audit)"
+mkdir -p tree/live
+for p in boot efi.img efi .disk System mach_kernel live/vmlinuz; do
+  chmod u+w tree tree/live
+  xorriso -osirrox on -indev "stdio:$base" -extract "/$p" "$work/tree/$p"
+done
+chmod -R u+w tree
+sed -i 's/1\.0-beta\.8\.1/1.0-beta.9I/g' tree/boot/grub/grub.cfg
+# Update both the installed copy and the live boot archive, preserving the
+# inherited early microcode, kernel modules and initramfs scripts.
+initrd=(root/boot/initrd.img-*)
+test "${#initrd[@]}" = 1
+"$repo/scripts/overlay-initramfs" "$root" "${initrd[0]}" tree/live/initrd.img
+cat tree/live/initrd.img > "${initrd[0]}"
+cp root/usr/share/oscara/packages.tsv tree/live/filesystem.packages.tsv
+cp tree/live/filesystem.packages.tsv "$out/${iso%.iso}.packages.tsv"
+unsquashfs -lln -o 21547008 "$base" >original
+mksquashfs root tree/live/filesystem.squashfs -noappend -comp zstd -Xcompression-level 12 \
+  -always-use-fragments -processors 2 -mem 96M -no-progress -all-root -pseudo-override -pf attrs
+unsquashfs -lln tree/live/filesystem.squashfs >listing
+python3 - <<'PY'
+def metadata(name):
+    return {p[5].strip():p[:2] for p in (line.split(maxsplit=5) for line in open(name)) if len(p)==6}
+original, new = metadata('original'), metadata('listing')
+changed=[f for f in original if new.get(f)!=original[f]]
+if changed: raise SystemExit('Mode or ownership mismatch: '+repr(changed[:10]))
+PY
+# Release only the disposable extracted copy before creating the ISO.
+rm -rf -- "$work/root"
+xorriso -as mkisofs -r -V OSCARA_1_0_BETA_9I_AMD64 -o "stdio:$out/$iso" \
+ --grub2-mbr "--interval:local_fs:0s-15s:zero_mbrpt,zero_gpt,zero_apm:$base" \
+ --protective-msdos-label -partition_cyl_align off -partition_offset 0 -partition_hd_cyl 64 -partition_sec_hd 32 \
+ -efi-boot-part --efi-boot-image -c boot.catalog -b boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
+ -eltorito-alt-boot -e efi.img -no-emul-boot -boot-load-size 5760 tree
+cd "$out"
+xorriso -indev "stdio:$out/$iso" -report_el_torito plain -report_system_area plain
+sha256sum "$iso" "${iso%.iso}.packages.tsv" >SHA256SUMS

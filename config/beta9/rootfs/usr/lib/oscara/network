@@ -1,0 +1,298 @@
+#!/usr/bin/python3
+"""List real wireless access points through NetworkManager."""
+from pathlib import Path
+import os
+import subprocess
+import threading
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Pango", "1.0")
+from gi.repository import Gio, GLib, Gtk, Pango
+
+
+def run(*args):
+    return subprocess.run(args, check=True, capture_output=True, text=True,
+                          errors="replace", timeout=22, env={**os.environ, "LC_ALL": "C"}).stdout
+
+
+def rows(fields, *args):
+    data = run("nmcli", "-c", "no", "-w", "15", "-t", "-e", "yes", "-f", fields, *args)
+    for line in data.splitlines():
+        row, value, escaped = [], "", False
+        for ch in line:
+            if escaped:
+                value += ch
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == ":":
+                row.append(value)
+                value = ""
+            else:
+                value += ch
+        row.append(value)
+        if len(row) == len(fields.split(",")):
+            yield row
+
+
+def scan():
+    devices = list(rows("DEVICE,TYPE,STATE", "device", "status"))
+    switches = [p for p in Path("/sys/class/rfkill").glob("rfkill*")
+                if (p / "type").read_text().strip() == "wlan"]
+    if switches and all((p / "hard").read_text().strip() == "1" for p in switches):
+        return "Wi-Fi is blocked by a hardware switch. Check the wireless switch and BIOS wireless setting.", [], False, [], []
+    if run("nmcli", "networking").strip() == "disabled":
+        return "Networking is disabled. Use the panel network icon to enable networking.", [], False, [], []
+    if run("nmcli", "radio", "wifi").strip() == "disabled" or (switches and all((p / "soft").read_text().strip() == "1" for p in switches)):
+        return "Wi-Fi is turned off.", [], True, [], []
+    devices = [(name,state) for name,kind,state in devices if kind == "wifi"]
+    if not devices:
+        return "No Wi-Fi adapter detected. Check the wireless switch. The driver or firmware may be missing.", [], False, [], []
+    aps, errors, disconnected = [], [], []
+    for name, state in devices:
+        if state in ("unavailable", "unmanaged"):
+            errors.append(f"{name} is {state}. Check the radio switch and driver.")
+            continue
+        if state == "disconnected":
+            disconnected.append(name)
+        try:
+            for active, ssid, bssid, strength, security in rows("IN-USE,SSID,BSSID,SIGNAL,SECURITY", "device",
+                    "wifi", "list", "ifname", name, "--rescan", "yes"):
+                if ssid:
+                    aps.append((active == "*", ssid, bssid, strength, security, name))
+        except (OSError, subprocess.SubprocessError) as exc:
+            errors.append(str(getattr(exc, "stderr", "") or exc).strip())
+    aps.sort(key=lambda ap: (not ap[0], -int(ap[3]), ap[1]))
+    message = "Choose a network to connect or disconnect." if aps else "No named networks found."
+    if not aps and not errors:
+        message += " Move nearer the router and scan again."
+    profiles = []
+    if disconnected:
+        try:
+            for label, uuid, kind, device in rows("NAME,UUID,TYPE,DEVICE", "connection", "show"):
+                if kind in ("802-11-wireless", "wifi") and device in ("", "--"):
+                    profiles.append((label, uuid))
+        except (OSError, subprocess.SubprocessError):
+            errors.append("Couldn’t read saved profiles. Check Saved connections.")
+    return " ".join([message, *errors]), aps, False, disconnected, profiles
+
+
+class Network(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Network")
+        self.set_icon_name("oscara-browser")
+        self.set_default_size(515, 370)
+        self.set_border_width(16)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.add(box)
+        self.status = Gtk.Label(xalign=0, wrap=True)
+        box.pack_start(self.status, False, False, 0)
+        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        scroll = Gtk.ScrolledWindow()
+        scroll.add(self.list)
+        box.pack_start(scroll, True, True, 0)
+        buttons = Gtk.Box(spacing=8)
+        box.pack_start(buttons, False, False, 0)
+        def button(label, callback):
+            b = Gtk.Button(label=label)
+            b.connect("clicked", callback)
+            buttons.pack_start(b, False, False, 0)
+            return b
+        self.refresh = button("Scan again", lambda _: self.start())
+        self.enable = button("Turn on Wi-Fi", lambda _: self.start(("nmcli","radio","wifi","on")))
+        self.enable.set_no_show_all(True)
+        self.off = button("Turn off Wi-Fi", lambda _: self.start(("nmcli","radio","wifi","off")))
+        self.off.set_no_show_all(True)
+        button("Saved connections", lambda _: subprocess.Popen(["nm-connection-editor"]))
+        button("Details", self.details)
+        self.busy = self.sleeping = self.pending = False
+        self.timer = None
+        self.closed = False
+        self.bus = None
+        try:
+            self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            self.subscription = self.bus.signal_subscribe(
+                "org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
+                "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE, self.sleep_changed)
+        except GLib.Error:
+            pass  # Manual scans still work in a session without logind.
+        self.connect("destroy", self.close_window)
+        self.start()
+
+    def close_window(self, *_):
+        self.closed = True
+        if self.timer:
+            GLib.source_remove(self.timer)
+        if self.bus:
+            self.bus.signal_unsubscribe(self.subscription)
+        Gtk.main_quit()
+
+    def sleep_changed(self, bus, sender, path, interface, signal, params, *args):
+        self.sleeping, = params.unpack()
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = None
+        self.list.set_sensitive(False)
+        self.refresh.set_sensitive(False)
+        self.enable.hide()
+        self.off.hide()
+        self.status.set_text("Waiting for wireless devices to wake…")
+        if not self.sleeping:
+            self.timer = GLib.timeout_add_seconds(3, self.resume_scan)
+
+    def resume_scan(self):
+        self.timer = None
+        self.start()
+        return False
+
+    def start(self, action=()):
+        if self.sleeping or self.timer:
+            return False
+        if self.busy:
+            self.pending = True
+            return False
+        self.busy = True
+        self.pending = False
+        self.refresh.set_sensitive(False)
+        self.off.hide()
+        self.enable.hide()
+        self.list.set_sensitive(False)
+        self.status.set_text("Checking wireless devices…")
+        def work():
+            try:
+                if action:
+                    run(*action)
+                result = scan()
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                result = ("Couldn’t check Wi-Fi. " + str(getattr(exc, "stderr", "") or exc).strip(), [], False, [], [])
+            GLib.idle_add(self.show_result, *result)
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_result(self, message, aps, can_enable, disconnected, profiles):
+        self.busy = False
+        if self.sleeping or self.timer:
+            return False
+        if self.pending:
+            return self.start()
+        self.status.set_text(message)
+        for row in self.list.get_children():
+            row.destroy()
+        if profiles:
+            for device in disconnected:
+                chooser = Gtk.ComboBoxText()
+                chooser.set_hexpand(True)
+                for cell in chooser.get_cells():
+                    cell.set_property("ellipsize", Pango.EllipsizeMode.END)
+                    cell.set_property("max-width-chars", 25)
+                for label, uuid in profiles:
+                    chooser.append(uuid, label)
+                chooser.set_active(0)
+                row = Gtk.Box(spacing=6)
+                row.pack_start(chooser, True, True, 0)
+                connect = Gtk.Button(label="Reconnect saved profile · " + device)
+                connect.connect("clicked", self.reconnect, chooser, device)
+                row.pack_start(connect, False, False, 0)
+                self.list.add(row)
+        for active, ssid, bssid, strength, security, interface in aps:
+            label = f"{ssid}    {security or 'Open'}    {strength}%    {interface}"
+            if active:
+                label += "    Connected"
+            button = Gtk.Button(label=label)
+            button.get_child().set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            button.set_tooltip_text(label)
+            button.connect("clicked", self.select, active, bssid, interface)
+            self.list.add(button)
+        self.list.show_all()
+        self.list.set_sensitive(True)
+        self.enable.set_visible(can_enable)
+        self.off.set_visible(bool(aps or disconnected))
+        self.refresh.set_sensitive(True)
+        self.off.set_sensitive(True)
+        return False
+
+    def reconnect(self, _, chooser, interface):
+        uuid = chooser.get_active_id()
+        if uuid:
+            self.prompt("connection", "up", "uuid", uuid, "ifname", interface)
+
+    def select(self, _, active, bssid, interface):
+        if active:
+            self.start(("nmcli","device","disconnect",interface))
+            return
+        self.prompt("device", "wifi", "connect", bssid, "ifname", interface)
+
+    def prompt(self, *args):
+        # Local TTY prompt keeps credentials out of argv, logs and shell history.
+        try:
+            child = subprocess.Popen(["xfce4-terminal", "--disable-server", "--hold", "--title=Connect to Wi-Fi",
+                                      "--execute", "nmcli", "--ask", *args])
+        except OSError:
+            self.status.set_text("Couldn’t open the Wi-Fi prompt. Try the panel network icon.")
+            return
+        self.busy = True
+        for widget in (self.refresh, self.list, self.off):
+            widget.set_sensitive(False)
+        self.status.set_text("Finish connecting in the Wi-Fi window, then close it to refresh.")
+        def wait():
+            child.wait()
+            GLib.idle_add(self.prompt_closed)
+        threading.Thread(target=wait, daemon=True).start()
+
+    def prompt_closed(self):
+        self.busy = False
+        return self.start()
+
+    def details(self, button):
+        button.set_sensitive(False)
+        def finish(message):
+            if self.closed:
+                return False
+            button.set_sensitive(True)
+            dialog = Gtk.MessageDialog(transient_for=self, modal=True, buttons=Gtk.ButtonsType.CLOSE,
+                                       text="Wireless diagnostics")
+            dialog.format_secondary_text(message)
+            dialog.run()
+            dialog.destroy()
+            return False
+        def collect():
+            try:
+                result = self.collect_details()
+            except (OSError, ValueError, RuntimeError):
+                result = "The device changed or could not be read. Try Details again."
+            GLib.idle_add(finish, result)
+        threading.Thread(target=collect, daemon=True).start()
+
+    @staticmethod
+    def collect_details():
+        parts = []
+        for dev in sorted(Path("/sys/bus/pci/devices").glob("*")):
+            if (dev / "class").read_text().strip().startswith("0x0280"):
+                vendor = (dev / "vendor").read_text().strip()
+                product = (dev / "device").read_text().strip()
+                driver = (dev / "driver").resolve().name if (dev / "driver").exists() else "unbound"
+                parts.append(f"PCI {vendor}:{product} · driver {driver}")
+                if driver == "unbound":
+                    parts.append("No bound driver. Check firmware in the kernel journal." +
+                                 (" Some Broadcom cards require separate b43 or wl support." if vendor == "0x14e4" else ""))
+        for device in sorted(Path("/sys/class/net").glob("*")):
+            if (device / "wireless").exists():
+                node = (device / "device").resolve()
+                for parent in node.parents:
+                    if (parent / "idVendor").exists() and (parent / "idProduct").exists():
+                        parts.append("USB " + (parent / "idVendor").read_text().strip() + ":" +
+                                     (parent / "idProduct").read_text().strip() + " · " + (node / "driver").resolve().name)
+                        break
+        for command in [("/usr/sbin/rfkill","list"), ("nmcli","-c","no","-f","DEVICE,TYPE,STATE","device","status"),
+                        ("systemctl","show","-p","Id,ActiveState","NetworkManager","wpa_supplicant")]:
+            try:
+                parts.append(run(*command).strip() or "No matching devices.")
+            except (OSError, subprocess.SubprocessError) as exc:
+                parts.append(str(getattr(exc, "stderr", "") or exc).strip())
+        return "\n\n".join(parts)
+
+
+if __name__ == "__main__":
+    window = Network()
+    window.show_all()
+    Gtk.main()

@@ -1,0 +1,20 @@
+.xfce4-panel.background {
+    background-image: linear-gradient(112deg, transparent 15%, rgba(216,253,255,.12) 20%, transparent 22%, transparent 67%, rgba(216,253,255,.1) 71%, transparent 74%),
+                      linear-gradient(to bottom, #92e7fc, #286481 7%, #144764 44%, #083957 49%, #0a3650 80%, #15616b);
+}
+.xfce4-panel.background .tasklist button {
+    background-image: linear-gradient(to bottom, #356887, #21536f 48%, #103f5a 51%, #23546d);
+    border-color: #89c4da;
+    min-width: 42px;
+    margin: 5px 2px;
+    padding: 0 6px;
+}
+.xfce4-panel.background .tasklist button label { color: white; text-shadow: none; }
+.xfce4-panel.background .tasklist button:checked,
+.xfce4-panel.background .tasklist button:hover {
+    background-image: linear-gradient(to bottom, #286b94, #10537e 46%, #063967 48%, #0c657b);
+    border-color: #b4f3ff;
+    box-shadow: inset 0 -3px #b4f3ff, inset 0 1px #e0faff;
+}
+.xfce4-panel.background .tasklist button:checked { box-shadow: inset 0 -3px #95eb72; }
+.xfce4-panel.background button:focus { outline: 2px solid #fff9b0; outline-offset: -3px; }

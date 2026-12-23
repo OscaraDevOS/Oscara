@@ -1,0 +1,29 @@
+#!/usr/bin/python3
+"""Append Oscara's current Plymouth theme and optional wave to an inherited initrd."""
+from pathlib import Path
+import sys
+import stat
+root, original, target = map(Path,sys.argv[1:])
+data = bytearray(original.read_bytes())
+def pad():
+    data.extend(b'\0'*(-len(data)%4))
+def entry(ino,name,mode,contents):
+    pad()
+    raw = name.encode()+b'\0'
+    fields=(ino,mode,0,0,1,0,len(contents),0,0,0,0,len(raw),0)
+    data.extend(b'070701'+b''.join(b'%08x'%v for v in fields)+raw)
+    pad()
+    data.extend(contents)
+name='usr/share/plymouth/themes/oscara/oscara.plymouth'
+entry(1,name,stat.S_IFREG|0o644,(root/name).read_bytes())
+ino = 2
+if (root/'usr/share/oscara/orb.ansi').is_file():
+    frames = sorted((root/name).parent.glob('throbber-*.png'))
+    if len(frames) != 30:
+        raise RuntimeError("Expected 30 Oscara wave frames")
+    for frame in frames:
+        entry(ino,str(frame.relative_to(root)),stat.S_IFREG|0o644,frame.read_bytes())
+        ino += 1
+entry(ino,'TRAILER!!!',0,b'')
+pad()
+target.write_bytes(data)
