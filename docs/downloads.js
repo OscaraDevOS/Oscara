@@ -18,6 +18,7 @@ async function load(){
   .then(r=>r.ok?r.json():[]).catch(()=>[]);
  const verified=new Set(tags.filter(t=>archives.has(t.name)&&archives.get(t.name)===t.commit.sha).map(t=>t.name));
  const releases=await response.json();
+ if(!releases.some(r=>r.tag_name==="oscara-1.0-beta.9I" && !r.draft && r.assets.some(a=>a.state==="uploaded" && a.name.endsWith(".iso"))))return;
  if(![...archives.keys()].every(tag=>verified.has(tag)&&releases.some(r=>r.tag_name===tag&&!r.draft)))return;
  releases.sort((a,b)=>b.id-a.id);
  for(const rel of releases){

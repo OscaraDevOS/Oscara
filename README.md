@@ -7,6 +7,12 @@ Oscara -- Remember the era when your computer used to feel alive? We're pairing 
 
 Oscara brings glass window frames, a sunlit Start orb and an aquatic desktop to 64-bit PCs. It uses Debian 13 and Xfce. The builds here are **test releases**. Start with a disposable virtual machine, two CPU cores, 4 GB of memory and no personal drives attached. Choose **Try Oscara OS**. Live changes typically disappear after shutdown. The installer can erase data.
 
+## Beta 9I · Improvements
+
+[Download the full ISO · 948 MiB](https://github.com/OscaraDevOS/Oscara/releases/download/oscara-1.0-beta.9I/oscara-os-1.0-beta.9I-amd64.iso) · [SHA-256](https://github.com/OscaraDevOS/Oscara/releases/download/oscara-1.0-beta.9I/ISO.sha256) · [Build guide](BUILD.md)
+
+One bootable image for 64-bit PCs. Aero Game Center and Bridge are built in. No ZIP extraction, assembly script or earlier version is required. Choose **Try Oscara OS** to explore the live session. The installer can erase disks.
+
 ## How Oscara releases are named
 
 **Stage and number.** Alpha builds explore new ideas. Beta builds bring them together for testing. The number identifies a milestone within that stage. An improvement letter stays attached to the original milestone. **Beta 8E** is the improved Beta 8 release. **Beta 9I** is the improved Beta 9 release, with **I for Improvements**. Some older Beta 8E filenames still contain `8.1`.
