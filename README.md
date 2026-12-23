@@ -3,7 +3,7 @@ Oscara -- Remember the era when your computer used to feel alive? We're pairing 
 
 **Horizonware** · Technology should feel welcoming again.
 
-[Download Oscara](https://oscaradevos.github.io/Oscara/) · [All releases](https://github.com/OscaraDevOS/Oscara/releases) · [Report an issue](https://github.com/OscaraDevOS/Oscara/issues)
+[Downloads and releases](https://github.com/OscaraDevOS/Oscara/releases) · [Download page source](docs/index.html) · [Report an issue](https://github.com/OscaraDevOS/Oscara/issues)
 
 Oscara brings glass window frames, a sunlit Start orb and an aquatic desktop to 64-bit PCs. It uses Debian 13 and Xfce. The builds here are **test releases**. Start with a disposable virtual machine, two CPU cores, 4 GB of memory and no personal drives attached. Choose **Try Oscara OS**. Live changes typically disappear after shutdown. The installer can erase data.
 
