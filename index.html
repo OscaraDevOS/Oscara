@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Oscara OS · Downloads</title>
+<meta name="description" content="Explore Oscara, Horizonware’s aquatic Linux desktop. Download preview builds for 64-bit PCs and learn how to try the live desktop.">
+<link rel="icon" href="orb.jpg">
+<style>
+*{box-sizing:border-box}body{margin:0;color:#103855;background:linear-gradient(#e4f7ff,#fff 65%);font:17px/1.55 'Segoe UI',system-ui,sans-serif}header,main,footer{width:min(94%,1020px);margin:auto}
+header,nav,.brand,.release{display:flex;align-items:center;gap:1em;flex-wrap:wrap}header,.release{justify-content:space-between;padding:18px 0}.brand{font-size:23px;font-weight:650;gap:10px}.brand img{width:49px;border-radius:50%}a{color:#045e97;text-underline-offset:4px}nav{font-size:15px}nav a{text-decoration:none;font-weight:600}a:hover{text-decoration:underline}
+.hero{isolation:isolate;position:relative;overflow:hidden;background:radial-gradient(ellipse at 90% 110%,#b4f3ff,transparent 57%),linear-gradient(145deg,#043b80,#0079bb 60%,#199ddd);border-radius:22px;padding:clamp(24px,5vw,64px);color:white;box-shadow:inset 0 2px 3px #fff8,0 10px 25px #1557862b}
+.hero:before,.hero:after{content:"";position:absolute;z-index:-1;bottom:-180px;right:-170px;width:82%;height:270px;transform:rotate(-16deg);border-radius:55%;background:linear-gradient(#baff70,#73d64f 15%,#289050 48%);box-shadow:0 -2px 4px #fff9}
+.hero:after{bottom:-230px;right:-30px;background:linear-gradient(#fff,#b4f3ff 10%,#199ddd 50%);transform:rotate(-9deg)}
+.hero svg{position:absolute;right:4%;top:9%;width:30%;z-index:-1}
+h1{font-size:clamp(38px,5.9vw,70px);line-height:1.04;letter-spacing:-.045em;margin:18px 0;text-shadow:0 2px 6px #045787}h2{font-size:29px;letter-spacing:-.03em;margin:0}h3,p{margin:6px 0}.hero p{max-width:60%;margin-bottom:28px}small{font-size:14px}.button{display:inline-block;padding:10px 19px;background:linear-gradient(#f2ffdb,#bcf482 48%,#91e252 51%,#a9ef69);color:#103f1d;text-decoration:none;font-weight:650;border-radius:9px;border:1px solid #206426;box-shadow:inset 0 1px 3px white,0 2px 5px #062b5840}
+section:not(.hero){margin:34px auto;padding:0 3%}.release{border-bottom:1px solid #b9dce9}.release div{max-width:100%}code{overflow-wrap:anywhere;font-size:13px}li{margin:.6em 0}footer{border-top:1px solid #cce3f0;padding:20px 3%;font-size:14px}summary{cursor:pointer;color:#045e97}
+@media(max-width:650px){.hero svg{display:none}.hero p{max-width:100%}.hero{padding-bottom:96px}.hero:before{bottom:-210px;right:-60px}.hero:after{bottom:-235px}header{gap:8px}nav{gap:12px}}
+</style>
+<header><div class="brand"><img src="orb.jpg" alt="">Oscara</div><nav><a href="#downloads">Downloads</a><a href="https://github.com/OscaraDevOS/Oscara#app-guide">App guide</a><a href="https://github.com/OscaraDevOS/Oscara">GitHub ↗</a></nav></header>
+<main><section class="hero">
+<svg viewBox="0 0 310 290" aria-hidden="true"><defs><radialGradient id="b" cx=".45" cy=".43" r=".58"><stop offset=".64" stop-color="#73eaff" stop-opacity=".07"/><stop offset=".88" stop-color="#b4f3ff" stop-opacity=".34"/><stop offset="1" stop-color="white" stop-opacity=".87"/></radialGradient><g id="drop"><circle r="90" fill="url(#b)" stroke="#fff" stroke-opacity=".65"/><path fill="white" opacity=".85" d="M-76-26Q-45-96 22-78Q-42-79-76-26"/><ellipse cx="-41" cy="-51" rx="20" ry="6" fill="white" opacity=".55" transform="rotate(-34 -41 -51)"/></g></defs><use href="#drop" transform="translate(160 140)"/><use href="#drop" transform="translate(258 44) scale(.37)"/><use href="#drop" transform="translate(50 230) scale(.24)"/></svg>
+<small>HORIZONWARE &nbsp; / &nbsp; 64-BIT PC</small><h1>Oscara OS</h1><p>Technology should feel welcoming again. Explore a Linux desktop with glass window frames, familiar menus and a touch of sunlight.</p><a class="button" href="#downloads">Find a build ↓</a></section>
+<section id="downloads"><h2>Preview downloads</h2><p>These builds are for testing. Try a virtual machine first.</p>
+<div id="list" aria-live="polite"><p><a href="https://github.com/OscaraDevOS/Oscara/releases">Check GitHub Releases for downloads</a></p></div>
+</section>
+<section><h2>Try the live desktop</h2><ol><li>Download the ISO. For a split ZIP, extract all files and run <strong>Reassemble-Oscara.cmd</strong> on Windows. On Linux, follow the release notes.</li><li>Check the complete ISO against the release SHA-256. On Windows use <code>Get-FileHash .&#92;filename.iso</code>. On Linux use <code>sha256sum filename.iso</code>.</li><li>Attach the ISO to a virtual machine with 2 cores, 4 GB RAM and no personal disks. Choose <strong>Try Oscara OS</strong>. The builds lack Secure Boot signing.</li></ol>
+<p>For USB tests, copy the ISO onto an existing Ventoy drive or use Rufus with a spare USB. Writing an image erases the selected drive. Live changes usually disappear on shutdown.</p></section></main>
+<footer>Horizonware · Oscara OS &nbsp; · &nbsp; <a href="https://github.com/OscaraDevOS/Oscara/issues">Report a problem</a></footer>
+<script src="downloads.js"></script></html>
