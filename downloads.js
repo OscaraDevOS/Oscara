@@ -17,7 +17,10 @@ async function load(){
  const tags=await fetch('https://api.github.com/repos/'+repo+'/tags?per_page=100')
   .then(r=>r.ok?r.json():[]).catch(()=>[]);
  const verified=new Set(tags.filter(t=>archives.has(t.name)&&archives.get(t.name)===t.commit.sha).map(t=>t.name));
- for(const rel of await response.json()){
+ const releases=await response.json();
+ if(![...archives.keys()].every(tag=>verified.has(tag)&&releases.some(r=>r.tag_name===tag&&!r.draft)))return;
+ releases.sort((a,b)=>b.id-a.id);
+ for(const rel of releases){
   if(rel.draft||!/^oscara-[a-z0-9.-]+$/i.test(rel.tag_name))continue;
   const tag=encodeURIComponent(rel.tag_name);
   const row=document.createElement('article');row.className='release';
