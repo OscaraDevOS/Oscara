@@ -81,3 +81,11 @@ Compare the ISO SHA-256 with the value in its release notes. On Windows run `Get
 Use an existing Ventoy data partition or write the ISO to a dedicated USB with Rufus. Imaging erases that USB. These preview images lack Secure Boot signing. Back up important data and have any disk encryption recovery keys available before changing firmware settings. Hardware support varies, especially wireless adapters and graphics.
 
 When reporting a problem, include the release, hardware model, boot method, reproduction steps and any error text. Remove usernames, network names and private information first.
+
+## Aero Game Center • Beta 9 add-on
+
+![Game Center with library filters and three Flathub downloads](docs/game-center.png)
+
+[Download Game Center and Bridge](https://oscaradevos.github.io/Oscara/Oscara-Aero-Game-Center.zip). On an installed Beta 9 desktop, extract the ZIP, enter the Oscara-Portal folder and run `python3 install.py` as your desktop user. Find **Oscara Game Center (Portal)** in Applications. Use `python3 install.py --remove` to remove the add-on.
+
+Search the library or select Installed or Discover. Downloads require network access and disk space. Sober is experimental, Steam uses its community Flatpak and Minecraft Java uses Prism Launcher. Gameplay remains unverified. The add-on is separate from the historical releases.
