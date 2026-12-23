@@ -1,0 +1,25 @@
+name: Publish verified Beta 9I ISO
+on:
+  workflow_dispatch:
+  push:
+    tags: ['media-beta9I']
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: media-beta9I
+          persist-credentials: false
+      - name: Verify and attach the single ISO to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          iso=oscara-os-1.0-beta.9I-amd64.iso
+          cat "$iso".part?? > "$iso"
+          sha256sum -c ISO.sha256
+          test "$(gh release view oscara-1.0-beta.9I --json isDraft -q .isDraft)" = true
+          gh release upload oscara-1.0-beta.9I "$iso" ISO.sha256
