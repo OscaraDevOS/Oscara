@@ -3,7 +3,7 @@ Oscara -- Remember the era when your computer used to feel alive? We're pairing 
 
 **Horizonware** · Technology should feel welcoming again.
 
-[Download Oscara](https://oscaradevos.github.io/Oscara/) · [All releases](https://github.com/OscaraDevOS/Oscara/releases) · [Report an issue](https://github.com/OscaraDevOS/Oscara/issues)
+[Official Oscara website](https://oscaradevos.github.io/Oscara/) · [All releases](https://github.com/OscaraDevOS/Oscara/releases) · [Report an issue](https://github.com/OscaraDevOS/Oscara/issues)
 
 Oscara brings glass window frames, a sunlit Start orb and an aquatic desktop to 64-bit PCs. It uses Debian 13 and Xfce. The builds here are **test releases**. Start with a disposable virtual machine, two CPU cores, 4 GB of memory and no personal drives attached. Choose **Try Oscara OS**. Live changes typically disappear after shutdown. The installer can erase data.
 
@@ -15,9 +15,29 @@ One bootable image for 64-bit PCs. Aero Game Center and Bridge are built in. No 
 
 ## How Oscara releases are named
 
-**Stage and number.** Alpha builds explore new ideas. Beta builds bring them together for testing. The number identifies a milestone within that stage. An improvement letter stays attached to the original milestone. **Beta 8E** is the improved Beta 8 release. **Beta 9I** is the improved Beta 9 release, with **I for Improvements**. Some older Beta 8E filenames still contain `8.1`.
+Oscara uses a stage, milestone number and optional alphabetic suffix, for example **Beta 9I**.
 
-**Codenames.** A codename describes a release’s design direction. Beta 7 is **Renaissance**. Beta 8 and 8E share **Aquamarine**. Beta 9I uses its milestone name until a codename is chosen.
+| Part | Meaning |
+| --- | --- |
+| Alpha / Beta | Development stage; beta builds are test releases. |
+| Number | Main milestone, such as 8 or 9. |
+| E | Enhanced edition: an improvement or expansion of the existing milestone (e.g. Beta 8E). |
+| I | Improvements: a refinement release (e.g. Beta 9I). |
+
+Letters identify the purpose of a revision, not its position in an A–Z sequence. Other letters are reserved until their meanings are announced; a suffix does not imply stable status. Historical Beta 8E filenames may use `8.1`.
+
+**Codenames** are separate from version identifiers. Oscara also uses sweets and dessert names for its creative release identity.
+
+| Release | Codename / public release name |
+| --- | --- |
+| Beta 7 | Renaissance |
+| Beta 8 | Aquamarine |
+| Beta 8E | Blueberry Shortcake (Aquamarine family) |
+| Beta 9 | Gummy Bear |
+| Beta 9E | Gummy Worm |
+| Beta 9I | Improvements (published release name) |
+
+See the [release archive](https://github.com/OscaraDevOS/Oscara/releases) for published builds and their exact tags.
 
 ## App guide
 
