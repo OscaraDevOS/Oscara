@@ -21,10 +21,20 @@ Oscara uses a stage, milestone number and optional alphabetic suffix, for exampl
 | --- | --- |
 | Alpha / Beta | Development stage; beta builds are test releases. |
 | Number | Main milestone, such as 8 or 9. |
-| E | Enhanced edition: an improvement or expansion of the existing milestone (e.g. Beta 8E). |
-| I | Improvements: a refinement release (e.g. Beta 9I). |
+| A | Alpha |
+| B | Bugfix |
+| C | Compatibility |
+| D | Development |
+| E | Enhanced |
+| F | Feature |
+| H | Hotfix |
+| I | Improvements |
+| O | Optimization |
+| R | Revision |
+| S | Security |
+| X | Experimental |
 
-Letters identify the purpose of a revision, not its position in an A–Z sequence. Other letters are reserved until their meanings are announced; a suffix does not imply stable status. Historical Beta 8E filenames may use `8.1`.
+Suffixes can be combined: **Beta 8ECO** means Enhanced, Compatibility and Optimization. This is the previously proposed naming scheme, with I added from the published Beta 9I release. Unlisted letters are not yet defined. Suffixes do not imply stable status. Historical Beta 8E filenames may use `8.1`.
 
 **Codenames** are separate from version identifiers. Oscara also uses sweets and dessert names for its creative release identity.
 
