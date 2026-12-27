@@ -1,0 +1,369 @@
+#!/usr/bin/python3
+"""On-demand Oscara maintenance views. The desktop process never runs as root."""
+from pathlib import Path
+import os
+import sys
+import subprocess
+import shutil
+import threading
+import gi
+gi.require_version('Gtk','3.0')
+from gi.repository import Gtk,GLib,Gio
+import core
+import health
+import upgrades
+import power_profiles
+import gaming
+
+LIB=Path('/usr/lib/oscara')
+TITLES={'recovery':'Recovery Center','drivers':'Driver Manager','updates':'Update Manager',
+        'power':'Power and Battery','play':'Gaming Settings'}
+
+class Window(Gtk.Window):
+    def __init__(self,mode):
+        super().__init__(title='Oscara '+TITLES[mode],icon_name='oscara-settings')
+        self.set_default_size(780,500)
+        self.mode=mode
+        self.closed=False
+        self.busy=False
+        self.connect('delete-event',self.closing)
+        self.connect('destroy',lambda *_:Gtk.main_quit())
+        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10,margin=14)
+        self.add(box)
+        head=Gtk.Label(xalign=0)
+        head.set_markup('<span size="xx-large" weight="light">'+TITLES[mode]+'</span>')
+        hero=Gtk.Box(spacing=12)
+        hero.set_name('horizon')
+        css=Gtk.CssProvider()
+        css.load_from_data(b"""
+        #horizon { padding: 10px 18px; border-radius: 7px; border: 1px solid #66badd;
+          border-bottom: 3px solid #73d64f;
+          background-image: linear-gradient(to bottom,rgba(255,255,255,.4),rgba(180,243,255,.12) 48%,rgba(0,32,68,.09) 49%,transparent),
+                            linear-gradient(116deg,#06518c,#128fd1 55%,#15858f); }
+        #horizon label { color: white; text-shadow: 0 1px 2px #035080; }
+        """)
+        Gtk.StyleContext.add_provider_for_screen(self.get_screen(),css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        orb=Gtk.Image.new_from_icon_name('oscara',Gtk.IconSize.DIALOG)
+        orb.set_pixel_size(40)
+        hero.add(orb)
+        hero.add(head)
+        box.add(hero)
+        middle=Gtk.Box(spacing=12)
+        box.pack_start(middle,True,True,0)
+        self.actions=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=5)
+        rail=Gtk.ScrolledWindow(min_content_width=205)
+        rail.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
+        rail.add(self.actions)
+        middle.add(rail)
+        self.view=Gtk.TextView(editable=False,wrap_mode=Gtk.WrapMode.WORD_CHAR,
+                               left_margin=12,right_margin=10,top_margin=10,bottom_margin=10,
+                               pixels_below_lines=3)
+        scroll=Gtk.ScrolledWindow()
+        scroll.add(self.view)
+        middle.pack_start(scroll,True,True,0)
+        self.progress=Gtk.ProgressBar(show_text=True,no_show_all=True)
+        box.add(self.progress)
+        self.message=Gtk.Label(xalign=0,wrap=True)
+        box.add(self.message)
+        self.fs=self.fw=None
+        self.live=True
+        try:self.fs,self.fw,self.live=health.system()
+        except Exception:pass
+        getattr(self,mode)()
+        self.show_all()
+
+    def closing(self,*_):
+        if self.busy and self.critical:
+            self.message.set_text('Wait for the current operation to finish.')
+            return True
+        self.closed=True
+        return False
+
+    def show_text(self,text):
+        self.view.get_buffer().set_text(str(text))
+
+    def action(self,title,fn):
+        btn=Gtk.Button(label=title)
+        def trigger(_):
+            try:fn()
+            except Exception as exc:self.message.set_text(str(exc))
+        btn.connect('clicked',trigger)
+        self.actions.add(btn)
+        return btn
+
+    def collect(self,title,fn):
+        self.action(title,lambda:self.worker(fn))
+
+    def worker(self,fn,critical=False,after=None):
+        if self.busy:return
+        self.critical=critical
+        self.busy=True
+        self.actions.set_sensitive(False)
+        self.message.set_text('Working…')
+        def ready(value,error):
+            if self.closed:return False
+            self.progress.hide()
+            self.busy=False
+            self.actions.set_sensitive(True)
+            self.message.set_text(error or 'Ready')
+            if value is not None:
+                if after:
+                    try:after(value)
+                    except Exception as exc:self.message.set_text(str(exc))
+                else:self.show_text(value)
+            return False
+        def work():
+            try:result=fn()
+            except Exception as exc:GLib.idle_add(ready,None,str(exc))
+            else:GLib.idle_add(ready,result,None)
+        threading.Thread(target=work,daemon=not critical).start()
+
+    def ask(self,title,body):
+        dialog=Gtk.MessageDialog(transient_for=self,modal=True,message_type=Gtk.MessageType.WARNING,
+            text=title,buttons=Gtk.ButtonsType.CANCEL)
+        dialog.format_secondary_text(body)
+        dialog.add_button('Continue',Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        answer=dialog.run()
+        dialog.destroy()
+        return answer==Gtk.ResponseType.OK
+
+    def launch(self,title,*cmd):
+        self.action(title,lambda:subprocess.Popen(cmd))
+
+    def drivers(self):
+        def inventory():
+            lines=['Hardware   •   Device   •   Bound driver','']
+            for category,name,driver in sorted(health.devices()):
+                lines.append(f'{category}    {name}\n    {driver}')
+            return '\n'.join(lines)+'\n\nA missing binding alone does not prove incompatibility.'
+        self.collect('Refresh hardware',inventory)
+        self.collect('Firmware warnings',health.firmware)
+        self.action('Check missing files',lambda:self.worker(health.firmware_plan,after=self.firmware_review))
+        self.collect('Graphics and CPU',lambda:health.run('oscarafetch'))
+        self.launch('Network diagnostics',LIB/'network')
+        self.launch('Audio controls',LIB/'renaissance','sound')
+        self.launch('Power and battery',LIB/'center','power')
+        self.launch('Original device list',LIB/'drivers')
+        self.launch('Package browser','synaptic-pkexec')
+        self.worker(inventory)
+
+    def firmware_review(self,result):
+        text,packages=result
+        self.show_text(text)
+        if not packages or self.live or not self.fs:
+            if self.live:self.message.set_text('Use an installed system to add firmware.')
+            return
+        d=Gtk.Dialog(title='Review firmware packages',transient_for=self,modal=True)
+        d.add_buttons('Cancel',Gtk.ResponseType.CANCEL,'Review selection',Gtk.ResponseType.OK)
+        d.set_default_response(Gtk.ResponseType.CANCEL)
+        options=[]
+        d.get_content_area().add(Gtk.Label(label='Only select firmware for hardware you recognize.\nFile names suggest package families, not compatibility.',margin=12))
+        for pkg in packages:
+            check=Gtk.CheckButton(label=pkg)
+            options.append((pkg,check))
+            d.get_content_area().add(check)
+        d.show_all()
+        answer=d.run()
+        selected=[pkg for pkg,check in options if check.get_active()]
+        d.destroy()
+        if answer!=Gtk.ResponseType.OK or not selected:return
+        if not all(p in health.FIRMWARE for p in selected):raise ValueError('Unexpected package.')
+        if self.ask('Install selected firmware?',', '.join(selected)+'\nAPT may install these packages immediately. A restart may be necessary.'):
+            if upgrades.locked():raise RuntimeError('Another package manager is running.')
+            core.terminal('Install firmware','sudo','apt-get','--no-remove','--no-install-recommends',
+                          'install',*selected)
+
+    def transaction(self,kind):
+        if upgrades.locked():
+            raise RuntimeError('Package manager busy. Please wait.')
+        if kind!='refresh' and (self.live or not self.fs):
+            raise RuntimeError('Boot the installed system before making persistent changes.')
+        if kind=='upgrade' and health.run('dpkg','--audit'):
+            raise RuntimeError('Incomplete packages detected. Review Recovery Center first.')
+        text={'upgrade':'APT will refresh its indexes and offer upgrades. Review package names, size and disk space in the terminal. Take a backup first.',
+              'refresh':'Refresh the signed Debian package indexes. This uses network access and disk space.',
+              'repair':'This runs dpkg --configure -a and attempts dependency repair. Pending package scripts can change your system. Confirm a backup and review the preview first.'}
+        if not self.ask('Continue with '+kind+'?',text[kind]):return
+        def run_transaction():
+            if upgrades.locked():raise RuntimeError('Another package manager is running.')
+            def update(phase,value,detail):
+                if not self.closed and self.busy:
+                    self.message.set_text(detail)
+                    self.progress.set_visible(value is not None)
+                    if value is not None:
+                        self.progress.set_fraction(value/100)
+                        self.progress.set_text(f'{phase}   {value:.0f}%')
+                return False
+            upgrades.transaction(kind,core.terminal,lambda *event:GLib.idle_add(update,*event))
+            restart=Path('/run/reboot-required').exists()
+            if restart:
+                try:
+                    bus=Gio.bus_get_sync(Gio.BusType.SESSION,None)
+                    bus.call_sync('org.freedesktop.Notifications','/org/freedesktop/Notifications',
+                        'org.freedesktop.Notifications','Notify',
+                        GLib.Variant('(susssasa{sv}i)',('Oscara',0,'oscara','Restart required',
+                            'Save open files and restart to finish installing updates.',[],{},12000)),
+                        None,Gio.DBusCallFlags.NONE,3000,None)
+                except GLib.Error:pass  # Restart notice also appears in the plan.
+            header='Completed. Restart required.' if restart else 'Package operation completed.'
+            return header+'\n\n'+(upgrades.preview() if kind!='repair' else self.overview())
+        self.worker(run_transaction,True)
+        self.message.set_text('Review live APT progress and errors in the terminal. The plan refreshes after success.')
+
+    def updates(self):
+        self.collect('Review cached plan',upgrades.preview)
+        self.action('Check for updates',lambda:self.transaction('refresh'))
+        if self.fs and not self.live:self.action('Review and upgrade',lambda:self.transaction('upgrade'))
+        self.launch('History and guides',LIB/'renaissance','history')
+        self.launch('Recovery Center',LIB/'center','recovery')
+        def initial():
+            extra='Live boot • Use an installed system to upgrade.\n' if self.live else ''
+            return extra+health.read('/etc/oscara-release')+'\n\n'+upgrades.preview()
+        self.worker(initial)
+
+    def overview(self):
+        return (f'Boot    {self.fw or "Unknown"}    •    Root    {self.fs or "Unknown"}\n'
+                +('Live or unknown system • System repairs disabled.\n' if self.live else '')+'\n'+
+                health.report([('Failed services',['systemctl','--failed','--plain','--no-pager']),
+                  ('Incomplete packages',['dpkg','--audit']),('System disk',['df','-h','/'])]))
+
+    def recovery(self):
+        self.collect('System health',self.overview)
+        self.collect('Boot diagnostics',lambda:health.report([('Startup',['systemd-analyze','time']),
+            ('Critical chain',['systemd-analyze','critical-chain','--no-pager'])]))
+        self.collect('System log',lambda:health.report([('Visible journal entries',['journalctl','-b','-n','180','--no-pager'])]))
+        self.collect('Package integrity',lambda:health.report([('Package audit',['dpkg','--audit']),
+            ('Registered file checksums',['dpkg','--verify']),('Repair preview',['apt-get','-s','--fix-broken','install'])]))
+        if self.fs and not self.live:
+            self.action('Repair packages…',lambda:self.transaction('repair'))
+            if shutil.which('timeshift-gtk'):
+                self.action('System snapshots…',self.snapshots)
+        self.collect('Disk health',health.disk_info)
+        self.launch('Network troubleshooter',LIB/'network')
+        self.action('Save diagnostic report…',self.export_report)
+        self.action('Restore folder backup…',self.restore)
+        self.launch('Export and guides','/usr/bin/python3','/usr/share/oscara/recovery.py')
+        self.launch('Back up a folder',LIB/'renaissance','backup')
+        self.action('Copy ISO to Ventoy…',self.media)
+        self.worker(self.overview)
+
+    def pick(self,title,action):
+        dialog=Gtk.FileChooserDialog(title=title,transient_for=self,action=action)
+        dialog.add_buttons('Cancel',Gtk.ResponseType.CANCEL,'Select',Gtk.ResponseType.OK)
+        if action==Gtk.FileChooserAction.SAVE:dialog.set_current_name('Oscara-diagnostics.txt')
+        name=dialog.get_filename() if dialog.run()==Gtk.ResponseType.OK else None
+        dialog.destroy()
+        return Path(name) if name else None
+
+    def restore(self):
+        src=self.pick('Choose a trusted tar backup',Gtk.FileChooserAction.OPEN)
+        if not src:return
+        folder=self.pick('Choose a destination',Gtk.FileChooserAction.SELECT_FOLDER)
+        if folder and self.ask('Restore a folder backup?',f'{src}\nA new private subfolder will be created in {folder}.'):
+            self.worker(lambda:health.restore_archive(src,folder),True)
+
+    def export_report(self):
+        target=self.pick('Save diagnostics locally',Gtk.FileChooserAction.SAVE)
+        if not target or not self.ask('Save a local report?', 'Includes device names, firmware messages and mount paths. Review it before sharing. Existing files will be kept.'):return
+        def write():
+            data='\n\n'.join([self.overview(),health.disk_info(),health.firmware(),
+                    health.report([('Boot',['systemd-analyze','time']),('Network',['nmcli','device','status'])])])
+            with os.fdopen(os.open(target,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),'w') as f:
+                f.write(data+'\n')
+            return 'Saved '+str(target)+'\n\n'+data
+        self.worker(write,True)
+
+    def snapshots(self):
+        if self.ask('Open Timeshift?',f'{self.fw} • {self.fs}\nCheck the target, snapshot mode and bootloader options. Restoring replaces system files.'):
+            subprocess.Popen(['timeshift-gtk'])
+
+    def media(self):
+        targets=health.ventoy_targets()
+        if not targets:raise ValueError('Mount the writable Ventoy data volume on an existing Ventoy USB. No drive will be formatted.')
+        picker=Gtk.FileChooserDialog(title='Select a trusted recovery ISO',transient_for=self,
+            action=Gtk.FileChooserAction.OPEN)
+        picker.add_buttons('Cancel',Gtk.ResponseType.CANCEL,'Select',Gtk.ResponseType.OK)
+        source=picker.get_filename() if picker.run()==Gtk.ResponseType.OK else None
+        picker.destroy()
+        if not source:return
+        box=Gtk.Dialog(title='Verify the recovery image',transient_for=self,modal=True)
+        box.add_buttons('Cancel',Gtk.ResponseType.CANCEL,'Review',Gtk.ResponseType.OK)
+        choice=Gtk.ComboBoxText()
+        for folder in targets:choice.append_text(str(folder))
+        choice.set_active(0)
+        digest=Gtk.Entry(placeholder_text='Expected SHA-256 from the trusted publisher',width_chars=65)
+        for widget in [choice,digest]:box.get_content_area().add(widget)
+        box.show_all()
+        answer=box.run()
+        folder=Path(choice.get_active_text())
+        expected=digest.get_text().lower().strip()
+        box.destroy()
+        if answer==Gtk.ResponseType.OK and self.ask('Copy and verify?',f'{source}\nDestination   {folder}\nExisting files will not be replaced.'):
+            self.worker(lambda:health.copy_media(Path(source),folder,targets[folder],expected),True)
+
+    def power(self):
+        def refresh():
+            current,_=power_profiles.state()
+            aware=power_profiles.automatic()
+            if aware is not None:current+='   •   Automatic '+('on' if aware else 'off')
+            return 'Power profile    '+current+'\n\n'+health.battery()
+        self.collect('Battery and profile',refresh)
+        try:_,actions=power_profiles.state()
+        except Exception as exc:
+            actions={}
+            self.show_text(health.battery()+'\n'+str(exc))
+        def switch(key,cmd):
+            if self.ask('Apply '+power_profiles.LABELS[key]+'?', 'Power consumption, battery life and fan speed may change.'):
+                self.worker(lambda:health.run(*cmd,timeout=90) or refresh(),True)
+        for key,cmd in actions.items():
+            self.action(power_profiles.LABELS[key],lambda k=key,c=cmd:switch(k,c))
+        try:available=power_profiles.automatic() is not None
+        except (OSError,RuntimeError,subprocess.SubprocessError):available=False
+        if available:
+            def dynamic():
+                active=power_profiles.automatic()
+                if active is None:raise RuntimeError('Power service unavailable.')
+                if self.ask('Disable automatic profiles?' if active else 'Enable automatic profiles?',
+                            'Let your power service respond to battery level and charger changes.'):
+                    self.worker(lambda:power_profiles.set_automatic(not active) or refresh(),True)
+            self.action('Automatic profiles…',dynamic)
+        self.launch('Sleep, lid and idle','xfce4-power-manager-settings')
+        self.launch('Brightness and audio','oscara-quick')
+        if actions or not self.view.get_buffer().get_char_count():self.worker(refresh)
+
+    def play(self):
+        def devices():
+            pads=[p.name+'   '+health.read(p/'device/name') for p in Path('/sys/class/input').glob('js*')]
+            return ('Alt+F11 toggles a focused window fullscreen. Use the game’s own video settings for exclusive fullscreen.\n'
+                    'For older graphics hardware, try Potato Mode in Motion and effects.\n\nController interfaces    '+(', '.join(pads) or 'No joystick interface detected')+
+                '\n\n'+health.report([('Graphics',['oscarafetch']),('Audio routing',['wpctl','status'])]))
+        self.collect('Refresh devices',devices)
+        self.action('Test controller…',lambda:gaming.test_controller(self))
+        self.launch('Display and scaling','xfce4-display-settings')
+        self.launch('Motion and effects','/usr/lib/oscara/appearance')
+        self.launch('Power profile',LIB/'center','power')
+        self.launch('Audio devices',LIB/'renaissance','sound')
+        if shutil.which('pavucontrol'):
+            self.launch('Output routing','pavucontrol')
+        if shutil.which('gamemoderun'):
+            btn=Gtk.CheckButton(label='GameMode for launches')
+            path=core.CONFIG/'gamemode'
+            btn.set_active(path.is_file())
+            def toggle(b):
+                try:
+                    if b.get_active():core.save(path,'enabled')
+                    else:path.unlink(missing_ok=True)
+                except OSError as exc:
+                    self.message.set_text(str(exc))
+                    b.set_sensitive(False)
+            btn.connect('toggled',toggle)
+            self.actions.add(btn)
+        else:self.launch('GameMode in Store',LIB/'renaissance','store')
+        self.worker(devices)
+
+if __name__=='__main__':
+    selected=sys.argv[1] if len(sys.argv)>1 else 'recovery'
+    if selected not in TITLES:sys.exit('Unknown view')
+    Window(selected)
+    Gtk.main()

@@ -1,0 +1,198 @@
+#!/usr/bin/python3
+"""Apply an Oscara theme in one session, without starting per-setting processes."""
+import sys
+import threading
+from pathlib import Path
+from gi.repository import Gio, GLib
+sys.path.insert(0,'/usr/lib/oscara')
+from palettes import THEMES
+
+class Settings:
+    def __init__(self):
+        self.bus=Gio.bus_get_sync(Gio.BusType.SESSION,None)
+
+    def call(self,method,signature,*values):
+        return self.bus.call_sync('org.xfce.Xfconf','/org/xfce/Xfconf','org.xfce.Xfconf',
+            method,GLib.Variant(signature,values),None,Gio.DBusCallFlags.NONE,20000,None).unpack()
+
+    def snapshot(self,channel):
+        return self.call('GetAllProperties','(ss)',channel,'/')[0]
+
+    def write(self,channel,prop,value):
+        if value is None:
+            self.call('ResetProperty','(ssb)',channel,prop,False)
+        else:
+            self.call('SetProperty','(ssv)',channel,prop,GLib.Variant('s',value))
+
+def apply(key,settings=None,changes=None):
+    title,_,_,_,font,wall=THEMES[key]
+    theme='Oscara-'+key
+    wallpaper=Path('/usr/share/backgrounds/oscara')/wall
+    if not wallpaper.is_file() or not (Path('/usr/share/themes')/theme/'xfwm4/themerc').is_file():
+        raise FileNotFoundError('Theme files missing. Reinstall the Oscara desktop.')
+    settings=settings or Settings()
+    before={c:settings.snapshot(c) for c in ('xsettings','xfwm4','xfce4-desktop')}
+    keys=[k for k in before['xfce4-desktop']
+          if k.startswith('/backdrop/') and k.endswith('/last-image')]
+    if not keys:
+        raise RuntimeError('Open Desktop Settings and select a background first.')
+    family,size=font.rsplit(' ',1)
+    edits=[('xsettings','/Net/ThemeName',theme),('xfwm4','/general/theme',theme),
+           ('xsettings','/Net/IconThemeName',theme),('xsettings','/Gtk/FontName',font),
+           ('xfwm4','/general/title_font',f'{family} Bold {size}')]
+    edits.extend(('xfce4-desktop',k,str(wallpaper)) for k in keys)
+    undo=[]
+    try:
+        for channel,prop,value in edits:
+            old=before[channel].get(prop)
+            if old!=value:
+                undo.append((channel,prop,old,value))
+                settings.write(channel,prop,value)
+    except Exception as error:
+        failed=[]
+        for channel,prop,previous,_ in reversed(undo):
+            try:
+                settings.write(channel,prop,previous)
+            except Exception:
+                failed.append(prop)
+        if failed:
+            raise RuntimeError('Some settings could not be restored. Check Appearance and Desktop Settings.') from error
+        raise
+    if changes is not None:
+        changes.extend(undo)
+    return title
+
+def revert(changes,settings=None):
+    settings=settings or Settings()
+    snapshots={c:settings.snapshot(c) for c,_,_,_ in changes}
+    failed=[]
+    for channel,prop,old,preview in reversed(changes):
+        # Preserve edits made by another settings window during the preview.
+        if snapshots[channel].get(prop)!=preview:continue
+        try:settings.write(channel,prop,old)
+        except Exception:failed.append(prop)
+    if failed:raise RuntimeError('Unable to restore '+', '.join(failed))
+    return 'Previous settings restored.'
+
+def main():
+    import gi
+    gi.require_version('Gtk','3.0')
+    from gi.repository import Gtk,GdkPixbuf
+    win=Gtk.Window(title='Oscara Theme Manager',icon_name='oscara-personalize')
+    win.set_default_size(550,620)
+    win.connect('destroy',Gtk.main_quit)
+    scroll=Gtk.ScrolledWindow()
+    win.add(scroll)
+    box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,margin=16,spacing=7)
+    scroll.add(box)
+    box.add(Gtk.Label(label='Preview on all workspaces for 20 seconds. Keep the theme or let it revert.',wrap=True))
+    status=Gtk.Label(wrap=True)
+    def finished(message):
+        status.set_text(message)
+        box.set_sensitive(True)
+        win.set_deletable(True)
+        return False
+    def decide(title,changes):
+        if not changes:return finished('Already using '+title)
+        dialog=Gtk.MessageDialog(transient_for=win,modal=True,message_type=Gtk.MessageType.QUESTION,
+                                 text='Keep '+title+'?')
+        dialog.add_button('Undo',Gtk.ResponseType.CANCEL)
+        dialog.add_button('Keep theme',Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        remaining=20
+        def tick():
+            nonlocal remaining
+            dialog.format_secondary_text(f'Restoring your previous settings in {remaining} seconds.')
+            remaining-=1
+            if remaining<0:dialog.response(Gtk.ResponseType.CANCEL)
+            return True
+        tick()
+        timer=GLib.timeout_add_seconds(1,tick)
+        response=dialog.run()
+        GLib.source_remove(timer)
+        dialog.destroy()
+        if response==Gtk.ResponseType.OK:return finished('Applied '+title)
+        def restore():
+            try:message=revert(changes)
+            except Exception as ex:message=str(ex)
+            GLib.idle_add(finished,message)
+        threading.Thread(target=restore).start()
+        return False
+
+    def select(_,key):
+        box.set_sensitive(False)
+        win.set_deletable(False)
+        status.set_text('Applying '+THEMES[key][0]+'…')
+        def work():
+            changes=[]
+            try:title=apply(key,changes=changes)
+            except Exception as ex:GLib.idle_add(finished,str(ex))
+            else:GLib.idle_add(decide,title,changes)
+        threading.Thread(target=work).start()
+    for key,(title,light,deep,accent,font,wall) in THEMES.items():
+        button=Gtk.Button()
+        row=Gtk.Box(spacing=14,margin=4)
+        button.add(row)
+        row.add(Gtk.Image.new_from_file('/usr/share/oscara/wallpapers/'+key+'.png'))
+        label=Gtk.Label(xalign=0)
+        artwork=Path(wall).stem.replace('-', ' ').title()
+        label.set_markup(f'<b>{title}</b>\n<small>{artwork} · {font}</small>')
+        row.pack_start(label,True,True,0)
+        dots=Gtk.Label()
+        dots.set_markup(''.join(f'<span foreground="{color}" size="x-large">●</span>' for color in (light,deep,accent)))
+        row.add(dots)
+        button.connect('clicked',select,key)
+        box.add(button)
+    def confirm_reset(_):
+        d=Gtk.MessageDialog(transient_for=win,modal=True,message_type=Gtk.MessageType.QUESTION,
+            text='Restore Classic Oscara?',buttons=Gtk.ButtonsType.CANCEL)
+        d.format_secondary_text('Reset the wallpaper, icons, fonts and frames. Other preferences including motion, custom accents and cursors will be kept.')
+        d.add_button('Restore Classic',Gtk.ResponseType.OK)
+        d.set_default_response(Gtk.ResponseType.CANCEL)
+        result=d.run()
+        d.destroy()
+        if result==Gtk.ResponseType.OK:select(None,'classic')
+
+    import subprocess
+    def open_tool(_,cmd):
+        try:subprocess.Popen(cmd)
+        except OSError as ex:status.set_text(str(ex))
+    tools=Gtk.Grid(column_spacing=6,row_spacing=5,column_homogeneous=True)
+    for i,(name,cmd) in enumerate([
+        ('Font and icons',['xfce4-appearance-settings']),
+        ('Window frames',['xfwm4-settings']),
+        ('Cursors',['xfce4-mouse-settings']),
+        ('Wallpapers',['xfdesktop-settings']),
+        ('Accent colors',['/usr/lib/oscara/renaissance','personalize']),
+        ('Motion',['/usr/lib/oscara/appearance'])]):
+        b=Gtk.Button(label=name)
+        b.connect('clicked',open_tool,cmd)
+        tools.attach(b,i%3,i//3,1,1)
+    box.add(tools)
+    def opacity(_,amount):
+        def set_panel():
+            try:
+                Settings().call('SetProperty','(ssv)','xfce4-panel','/panels/panel-1/leave-opacity',GLib.Variant('u',amount))
+                msg='Panel opacity set to '+str(amount)+'%. Requires compositing.'
+            except Exception as ex:msg=str(ex)
+            GLib.idle_add(finished,msg)
+        box.set_sensitive(False)
+        win.set_deletable(False)
+        threading.Thread(target=set_panel).start()
+    controls=Gtk.Box(spacing=6)
+    controls.add(Gtk.Label(label='Panel opacity'))
+    for value in [80,90,100]:
+        b=Gtk.Button(label=str(value)+'%')
+        b.connect('clicked',opacity,value)
+        controls.add(b)
+    reset=Gtk.Button(label='Restore Classic…')
+    reset.connect('clicked',confirm_reset)
+    controls.pack_end(reset,False,False,0)
+    box.add(controls)
+    box.add(status)
+    win.show_all()
+    Gtk.main()
+if __name__=='__main__':
+    if len(sys.argv)==1: main()
+    elif sys.argv[1] in THEMES: print(apply(sys.argv[1]))
+    else: sys.exit('Choose '+', '.join(THEMES))

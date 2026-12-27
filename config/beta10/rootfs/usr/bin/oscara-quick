@@ -1,0 +1,97 @@
+#!/usr/bin/python3
+"""Single-use hardware and notification panel."""
+import hashlib
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+import gi
+gi.require_version('Gtk','3.0')
+from gi.repository import Gtk
+sys.path.insert(0,'/usr/lib/oscara')
+import core
+
+def offline(group):
+    folder=Path('/usr/share/oscara')
+    packages={'Bluetooth':('libdw1t64','bluez'),'Lock screen':('libxss1','light-locker'),
+              'Intel firmware':('iucode-tool','intel-microcode')}[group]
+    expected={}
+    for line in (folder/'beta10-packages.sha256').read_text().splitlines():
+        digest,name=line.split()
+        expected[name.split('_')[0]]=(folder/'offline'/name,digest)
+    files=[]
+    for pkg in packages:
+        path,digest=expected[pkg]
+        if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
+            raise ValueError('Package checksum mismatch. Stop and verify your ISO.')
+        files.append(str(path))
+    core.terminal(group,'sudo','apt-get','--no-download','--no-remove',
+                  '--no-install-recommends','install',*files)
+
+def brightness(delta):
+    import os
+    candidates=sorted(Path('/sys/class/backlight').glob('*'))
+    if not candidates:raise ValueError('No controllable laptop display found.')
+    dev=candidates[0]
+    maximum=int((dev/'max_brightness').read_text())
+    current=int((dev/'brightness').read_text())
+    step=max(1,maximum//10)
+    target=max(1,min(maximum,current+step*delta))
+    subprocess.run(['gdbus','call','--system','--dest','org.freedesktop.login1',
+        '--object-path','/org/freedesktop/login1/session/auto',
+        '--method','org.freedesktop.login1.Session.SetBrightness',
+        'backlight',dev.name,str(target)],capture_output=True,text=True,timeout=5,check=True)
+    return f'{dev.name} • {target*100//max(1,maximum)}%'
+
+def main():
+    window=Gtk.Window(title='Oscara Quick Settings',icon_name='oscara-settings')
+    window.connect('destroy',Gtk.main_quit)
+    window.set_default_size(550,480)
+    scroll=Gtk.ScrolledWindow()
+    window.add(scroll)
+    box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,margin=15,spacing=12)
+    scroll.add(box)
+    status=Gtk.Label(wrap=True,max_width_chars=55)
+    def action(_,fn):
+        try:
+            value=fn()
+            status.set_text(value if isinstance(value,str) else '')
+        except subprocess.CalledProcessError as e:status.set_text(e.stderr or str(e))
+        except Exception as e:status.set_text(str(e))
+    def row(label,*actions):
+        line=Gtk.Box(spacing=6)
+        line.pack_start(Gtk.Label(label=label,xalign=0,wrap=True,max_width_chars=26),True,True,0)
+        for title,fn in actions:
+            button=Gtk.Button(label=title)
+            button.connect('clicked',action,fn)
+            line.add(button)
+        box.add(line)
+    def open_app(*args):return lambda:subprocess.Popen(args)
+    row('Wi-Fi and Ethernet',('Networks',open_app('/usr/lib/oscara/network')),('Profiles',open_app('nm-connection-editor')))
+    row('Audio',('Volume',open_app('/usr/lib/oscara/renaissance','sound')))
+    battery=[]
+    for d in Path('/sys/class/power_supply').glob('*'):
+        if core.read(d/'type')=='Battery':
+            battery.append(d.name+' '+core.read(d/'capacity','?')+'% '+core.read(d/'status'))
+    row(', '.join(battery) or 'Power • no battery reported',('Power options',open_app('/usr/lib/oscara/center','power')))
+    if list(Path('/sys/class/backlight').glob('*')):
+        row('Laptop brightness',('Dim',lambda:brightness(-1)),('Brighten',lambda:brightness(1)))
+    row('Notifications',('Preferences and history',open_app('xfce4-notifyd-config')))
+    row('Appearance',('Themes',open_app('oscara-themes')),('Motion',open_app('/usr/lib/oscara/appearance')))
+    row('Resources',('Task Manager',open_app('oscara-tasks')))
+    row('Hardware',('Drivers',open_app('/usr/lib/oscara/center','drivers')),('OscaraFetch',lambda:core.terminal('System information','oscarafetch')))
+    if shutil.which('bluetoothctl'):
+        row('Bluetooth • use scan on to discover devices',('Bluetooth console',lambda:core.terminal('Bluetooth','bluetoothctl')))
+    else:row('Bluetooth',('Install BlueZ offline',lambda:offline('Bluetooth')))
+    if 'boot=live' not in core.read('/proc/cmdline').split():
+        if shutil.which('light-locker-command'):
+            def lock():
+                subprocess.run(['light-locker-command','-l'],check=True,timeout=5)
+            row('Lock screen',('Lock session',lock))
+        else:row('Screen lock • sign in again after setup',('Install Light Locker',lambda:offline('Lock screen')))
+        if 'GenuineIntel' in core.read('/proc/cpuinfo') and not core.installed('intel-microcode'):
+            row('Intel microcode • restart after install',('Review installation',lambda:offline('Intel firmware')))
+    box.add(status)
+    window.show_all()
+    Gtk.main()
+if __name__=='__main__':main()

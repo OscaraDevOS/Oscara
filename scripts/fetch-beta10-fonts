@@ -1,0 +1,13 @@
+#!/bin/bash
+# Original AOSP typefaces, including the upstream Apache 2.0 notice.
+set -euo pipefail
+pins=$(realpath "$(dirname "$0")/../config/beta10/fonts.sha256")
+mkdir -p "${1:?Specify the supplemental package directory}/fonts"
+cd "$1/fonts"
+url=https://android.googlesource.com/platform/frameworks/base/+/android-2.3.7_r1/data/fonts
+while read -r digest name; do
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 "$url/$name?format=TEXT" |
+        base64 --decode > "$name.partial"
+    printf '%s  %s\n' "$digest" "$name.partial" | sha256sum -c -
+    mv "$name.partial" "$name"
+done < "$pins"

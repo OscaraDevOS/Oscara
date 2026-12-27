@@ -1,0 +1,30 @@
+#!/bin/bash
+# Retrieve only the pinned inputs. Never runs downloads or changes system APT settings.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+mkdir "${1:?Use a new directory for Beta 10 inputs}"
+cd "$1"
+mkdir debs
+get_file() {
+    local url=$1 file=$2 digest=$3
+    curl --proto '=https' --proto-redir '=https' -fL --retry 2 -o "$file.partial" "$url"
+    printf '%s  %s\n' "$digest" "$file.partial" | sha256sum -c -
+    mv "$file.partial" "$file"
+}
+base=oscara-os-1.0-beta.9I-amd64.iso
+get_file "https://github.com/OscaraDevOS/Oscara/releases/download/oscara-1.0-beta.9I/$base" \
+    "$base" 0114aa5ae7c47889c87780af864a94421d142c6a5159d961c9a8fdcb205d64ed
+while read -r digest file; do
+    case "${file%%_*}" in
+        bluez) path=main/b/bluez ;;
+        light-locker) path=main/l/light-locker ;;
+        firmware-amd-graphics|firmware-intel-graphics) path=non-free-firmware/f/firmware-nonfree ;;
+        intel-microcode) path=non-free-firmware/i/intel-microcode ;;
+        libdw1t64) path=main/e/elfutils ;;
+        libxss1) path=main/libx/libxss ;;
+        iucode-tool) path=main/i/iucode-tool ;;
+        *) exit 2 ;;
+    esac
+    get_file "https://deb.debian.org/debian/pool/$path/${file/1%3a/}" "debs/$file" "$digest"
+done < "$repo/config/beta10/packages.sha256"
+"$repo/scripts/fetch-beta10-fonts" debs

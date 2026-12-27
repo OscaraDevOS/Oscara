@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+test "$(id -u)" != 0
+export OSCARA_TEST_PROFILE=$(mktemp -d)
+trap 'rm -rf -- "$OSCARA_TEST_PROFILE"' EXIT
+export HOME=$OSCARA_TEST_PROFILE XDG_CONFIG_HOME=$OSCARA_TEST_PROFILE/config XDG_CACHE_HOME=$OSCARA_TEST_PROFILE/cache
+mkdir -p "$XDG_CONFIG_HOME/autostart"
+entry=$XDG_CONFIG_HOME/autostart/sample.desktop
+printf '[Desktop Entry]\nType=Application\nName=Disposable test\nExec=true\n' >"$entry"
+flags=${GTK_FLAGS:-$(pkg-config --cflags --libs gtk+-3.0)}
+cc -Wall -Wextra -Os tests/native-task.c -o "$HOME/test-task" $flags
+NO_AT_BRIDGE=1 xvfb-run -a dbus-run-session -- "$HOME/test-task"
+grep -Fxq Hidden=true "$entry"

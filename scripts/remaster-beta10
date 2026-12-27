@@ -1,0 +1,139 @@
+#!/bin/bash
+# Debian 13, rootless. Build from the confirmed Beta 9I binary for offline testing.
+set -euo pipefail
+umask 022
+if [ "$#" -ne 3 ] || [ "$(id -u)" = 0 ]; then
+  echo "Usage as a regular user: $0 BETA9I.iso DEBS NEW_DIRECTORY" >&2
+  exit 2
+fi
+repo=$(cd "$(dirname "$0")/.." && pwd)
+base=$(realpath "$1")
+printf '%s  %s\n' 0114aa5ae7c47889c87780af864a94421d142c6a5159d961c9a8fdcb205d64ed "$base" | sha256sum -c
+debs=$(realpath "$2")
+sums=$repo/config/beta10/packages.sha256
+(cd "$debs"; sha256sum -c "$sums")
+(cd "$debs/fonts"; sha256sum -c "$repo/config/beta10/fonts.sha256")
+mkdir "$3"
+cd "$3"
+out=$PWD
+iso=oscara-os-1.0-beta.10-amd64.iso
+work=$(mktemp -d "$out/.stage-XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+root=$work/root
+# The verified Beta 9I digest pins the byte offset and the metadata format.
+unsquashfs -processors 2 -o 21547008 -no-progress -no-xattrs -d root "$base"
+# A rootless extraction may drop special mode bits. Restore them explicitly.
+# Read only the pseudo-file header, without streaming the whole rootfs into awk.
+python3 - "$base" <<'PY'
+from pathlib import Path
+import os, re, subprocess, sys
+attrs = []
+records = 0
+with subprocess.Popen(['unsquashfs','-o','21547008','-processors','1','-pf','-',sys.argv[1]],
+                      stdout=subprocess.PIPE) as proc:
+    for raw in proc.stdout:
+        if raw.startswith(b'#'):
+            break
+        line = raw.decode().rstrip('\n')
+        records += 1
+        if ' x security.capability=' in line:
+            attrs.append(line)
+            continue
+        if ' L ' in line:
+            continue  # hard link to an inode already processed
+        match = re.fullmatch(r'(.+?) ([DRS]) [0-9]+ ([0-7]+) ([0-9]+) ([0-9]+)(?: .*)?',line)
+        if not match:
+            raise SystemExit('Unrecognized SquashFS metadata: '+line)
+        name, kind, mode, uid, gid = match.groups()
+        rel = Path('.' if name == '/' else name.replace(r'\ ', ' ').replace('\\\\','\\'))
+        if rel.is_absolute() or '..' in rel.parts:
+            raise SystemExit('Invalid path in source metadata')
+        if kind != 'S':
+            os.chmod(Path('root')/rel, int(mode,8), follow_symlinks=False)
+        if uid != '0' or gid != '0':
+            attrs.append(f'{name} m {mode} {uid} {gid}')
+    else:
+        raise SystemExit('Missing SquashFS metadata delimiter')
+    proc.stdout.close()
+if records != 47429 or not any(' x security.capability=' in line for line in attrs):
+    raise SystemExit('Unexpected Beta 9I SquashFS metadata')
+Path('attrs').write_text('\n'.join(attrs)+'\n')
+PY
+# live-config defaults to en_US.UTF-8. locale-gen --keep-existing reuses
+# this read-only copy and still builds any other requested locales.
+test ! -e "$root/usr/lib/locale/locale-archive"
+gzip -dc "$root/usr/share/i18n/charmaps/UTF-8.gz" > "$work/UTF-8"
+I18NPATH="$root/usr/share/i18n" localedef --prefix="$root" -i en_US -f "$work/UTF-8" en_US.UTF-8
+localedef --prefix="$root" --list-archive | grep -Fx 'en_US.utf8'
+overlay=$repo/config/beta10/rootfs
+while IFS= read -r -d '' file; do
+    mode=644
+    if test -x "$file"; then mode=755; fi
+    install -Dm"$mode" "$file" "$root/${file#"$overlay"/}"
+done < <(find "$overlay" -type f ! -name '*.pyc' -print0)
+"$repo/scripts/build-task-manager" "$root/usr/bin/oscara-tasks" "$root/usr/lib/oscara/welcome"
+for font in DroidSans.ttf DroidSans-Bold.ttf; do
+    install -Dm644 "$debs/fonts/$font" "$root/usr/share/fonts/truetype/oscara/$font"
+done
+install -Dm644 "$debs/fonts/NOTICE" "$root/usr/share/doc/oscara-droid-sans/copyright"
+offline=$root/usr/share/oscara/offline
+mkdir -p "$offline"
+while read -r digest file; do
+    case "$file" in
+        firmware-*)
+            # Keep Debian copyright notices. Never overwrite existing firmware.
+            dpkg-deb -x "$debs/$file" payload
+            if test -d payload/usr/lib/firmware; then
+                cp -rn payload/usr/lib/firmware/. "$root/usr/lib/firmware/"
+                cp -r payload/usr/share/doc/firmware-* "$root/usr/share/doc/"
+            else exit 1; fi
+            rm -rf payload ;;
+        *) install -m644 "$debs/$file" "$offline/";;
+    esac
+done < "$sums"
+cp "$sums" "$root/usr/share/oscara/beta10-packages.sha256"
+# Simulate using only the guest database and local files, without host indexes.
+mkdir -p lists/partial
+apt-get -s -o Dir::State::status="$root/var/lib/dpkg/status" -o Dir::State::lists="$work/lists" \
+    -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=- -o Dir::Cache::pkgcache="" \
+    -o Dir::Cache::srcpkgcache="" install --no-install-recommends --no-remove "$offline"/*.deb
+/usr/bin/python3 -B "$repo/config/beta10/configure.py" "$root"
+grep -Fxq 'VERSION="1.0-beta.10"' root/etc/oscara-release
+test -z "$(dpkg --root="$root" --audit)"
+mkdir -p tree/live
+for p in boot efi.img efi .disk System mach_kernel live/vmlinuz; do
+  chmod u+w tree tree/live
+  xorriso -osirrox on -indev "stdio:$base" -extract "/$p" "$work/tree/$p"
+done
+chmod -R u+w tree
+sed -i 's/1\.0-beta\.9I/1.0-beta.10/g' tree/boot/grub/grub.cfg
+grep -Fq '1.0-beta.10' tree/boot/grub/grub.cfg
+# Allow applications that request huge pages to keep using them on live media.
+sed -i "s/boot=live components /boot=live components transparent_hugepage=madvise /g" tree/boot/grub/grub.cfg
+test "$(grep -c transparent_hugepage=madvise tree/boot/grub/grub.cfg)" = 3
+cp root/boot/initrd.img-* tree/live/initrd.img
+cp root/usr/share/oscara/packages.tsv tree/live/filesystem.packages.tsv
+cp tree/live/filesystem.packages.tsv "$out/${iso%.iso}.packages.tsv"
+unsquashfs -lln -o 21547008 "$base" >original
+export SOURCE_DATE_EPOCH=1797984000
+mksquashfs root tree/live/filesystem.squashfs -noappend -comp zstd -Xcompression-level 12 \
+  -always-use-fragments -processors 2 -mem 96M -no-progress -all-root -pseudo-override -pf attrs
+unsquashfs -lln tree/live/filesystem.squashfs >listing
+python3 - <<'PY'
+def metadata(name):
+    return {p[5].strip():p[:2] for p in (line.split(maxsplit=5) for line in open(name)) if len(p)==6}
+original, new = metadata('original'), metadata('listing')
+changed=[f for f in original if new.get(f)!=original[f]]
+if changed: raise SystemExit('Mode or ownership mismatch: '+repr(changed[:10]))
+PY
+# Release only the disposable extracted copy before creating the ISO.
+rm -rf -- "$work/root"
+xorriso -as mkisofs --modification-date=2026122300000000 -r -V OSCARA_1_0_BETA_10_AMD64 -o "stdio:$out/$iso" \
+ --grub2-mbr "--interval:local_fs:0s-15s:zero_mbrpt,zero_gpt,zero_apm:$base" \
+ --protective-msdos-label -partition_cyl_align off -partition_offset 0 -partition_hd_cyl 64 -partition_sec_hd 32 \
+ -efi-boot-part --efi-boot-image -c boot.catalog -b boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
+ -eltorito-alt-boot -e efi.img -no-emul-boot -boot-load-size 5760 tree
+cd "$out"
+xorriso -indev "stdio:$out/$iso" -report_el_torito plain -report_system_area plain
+sha256sum "$iso" "${iso%.iso}.packages.tsv" >SHA256SUMS

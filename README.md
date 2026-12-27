@@ -12,6 +12,14 @@ Oscara -- Remember the era when your computer used to feel alive? We're pairing 
 
 Oscara brings glass window frames, a sunlit Start orb and an aquatic desktop to 64-bit PCs. It uses Debian 13 and Xfce. The builds here are **test releases**. Start with a disposable virtual machine, two CPU cores, 4 GB of memory and no personal drives attached. Choose **Try Oscara OS**. Live changes typically disappear after shutdown. The installer can erase data.
 
+## Beta 10 · x86-64 prerelease
+
+[Download one bootable ISO](https://github.com/OscaraDevOS/Oscara/releases/download/oscara-1.0-beta.10/oscara-os-1.0-beta.10-amd64.iso) · [SHA-256](https://github.com/OscaraDevOS/Oscara/releases/download/oscara-1.0-beta.10/ISO.sha256) · [Source and build instructions](BUILD.md)
+
+Start with **Try Oscara OS** on a spare PC or in a virtual machine. Beta 10 adds a native Task Manager (Ctrl+Shift+Esc), Recovery Center, Driver Manager, APT update controls and per-game settings. Open Theme Manager to preview the five updated wallpapers, including Orbit for DORFIC. Choose Personalize to change only the background.
+
+This is a test build. Save your data and keep your previous media. Physical hardware compatibility and installed-system upgrades have not been verified for this image. The older release highlights below describe earlier builds.
+
 ## What is Oscara?
 
 Oscara is an open-source desktop Linux distribution project developed by Horizonware. It combines the visual optimism of Frutiger Aero with the practical foundations of Debian and Xfce. Its goal is to make everyday computing approachable, expressive and familiar without requiring users to abandon modern software.

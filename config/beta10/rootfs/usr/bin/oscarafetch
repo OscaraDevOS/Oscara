@@ -1,0 +1,29 @@
+#!/usr/bin/python3
+"""Print minimal local diagnostics. No network probes or device serials."""
+from pathlib import Path
+import platform
+import sys
+sys.path.insert(0,'/usr/lib/oscara')
+import core
+
+def describe():
+    fields = dict(line.split('=',1) for line in core.read('/etc/oscara-release').splitlines() if '=' in line)
+    cpu=next((line.partition(':')[2].strip() for line in core.read('/proc/cpuinfo').splitlines()
+              if line.startswith('model name')), 'Unknown')
+    used,total=core.memory()
+    print(fields.get('PRETTY_NAME','Oscara').strip('"'))
+    print('Kernel',platform.release(),platform.machine())
+    print('Processor',cpu)
+    print('Memory',used,'of',total,'MiB in use')
+    print('Graphics',core.graphics())
+    for device in sorted(Path('/sys/bus/pci/devices').glob('*')):
+        if not core.read(device/'class').startswith('0x03'):continue
+        driver=device/'driver'
+        print('Display',device.name,core.read(device/'vendor'),core.read(device/'device'),
+              driver.resolve().name if driver.is_symlink() else 'No bound driver')
+    print('Render device access', 'available' if core.render_access() else 'unavailable')
+    for name in ('iwlwifi','amdgpu','i915','xe','nouveau','nvidia'):
+        if Path('/sys/module',name).exists():print('Loaded module',name)
+    print('Wireless interfaces',len(list(Path('/sys/class/net').glob('*/wireless'))))
+    print('Bluetooth adapters',len(list(Path('/sys/class/bluetooth').glob('hci*'))))
+if __name__=='__main__':describe()

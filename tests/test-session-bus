@@ -1,0 +1,34 @@
+#!/bin/bash
+# Use a fresh D-Bus and disposable Xfconf profile. Never write desktop user's keys.
+set -eu
+cd "$(dirname "$0")/.."
+profile=$(mktemp -d)
+trap 'rm -rf -- "$profile"' EXIT
+export HOME=$profile XDG_CONFIG_HOME=$profile/config XDG_CACHE_HOME=$profile/cache
+dbus-run-session -- /usr/bin/python3 -B - <<'PY'
+import runpy, sys, subprocess
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0,'config/beta10/rootfs/usr/lib/oscara')
+m=runpy.run_path('config/beta10/rootfs/usr/bin/oscara-themes')
+s=m['Settings']()
+bg='/backdrop/screen0/monitorVirtual-1/workspace0/last-image'
+s.write('xfce4-desktop',bg,'old.jpg')
+s.write('xfwm4','/general/theme','Original')
+s.write('xsettings','/Net/ThemeName','Original')
+with patch.object(Path,'is_file',return_value=True):
+    for key in [*m['THEMES'],'classic']:
+        changes=[]
+        m['apply'](key,s,changes)
+        assert s.snapshot('xfce4-desktop')[bg].endswith(m['THEMES'][key][-1])
+        assert s.snapshot('xfwm4')['/general/theme']=='Oscara-'+key
+        theme=subprocess.check_output(['xfconf-query','-c','xsettings','-p','/Net/ThemeName'],text=True)
+        assert theme.strip()=='Oscara-'+key
+        m['revert'](changes,s)
+        assert s.snapshot('xfce4-desktop')[bg]=='old.jpg'
+        assert s.snapshot('xfwm4')['/general/theme']=='Original'
+        assert s.snapshot('xsettings')['/Net/ThemeName']=='Original'
+        print('PASS desktop preview and rollback',key)
+s.write('xfce4-desktop',bg,None)
+assert bg not in s.snapshot('xfce4-desktop')
+PY

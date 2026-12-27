@@ -1,0 +1,13 @@
+#!/bin/sh
+# Live overlay files consume RAM. Rotate smaller segments while keeping
+# per-user journals, logging levels and installed-system defaults intact.
+set -eu
+[ -z "${SYSTEMD_IN_INITRD:-}" ] || [ "$SYSTEMD_IN_INITRD" = 0 ] || exit 0
+read -r cmdline </proc/cmdline
+case " $cmdline " in
+    *" boot=live "*) ;;
+    *) exit 0 ;;
+esac
+dir=/run/systemd/journald.conf.d
+mkdir -p "$dir"
+printf '%s\n' '[Journal]' 'SystemMaxFileSize=1M' 'RuntimeMaxFileSize=1M' >"$dir/40-oscara-live.conf"

@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+sums=$(realpath "$(dirname "$0")/../config/beta10/packages.sha256")
+mkdir -p "${1:?Provide output folder}"
+cd "$1"
+while read -r digest file; do
+    name=${file%%_*}
+    version=${file#*_}
+    version=${version%_*}
+    apt-get download "$name=${version//%3a/:}"
+done < "$sums"
+sha256sum -c "$sums"
+"$(dirname "$sums")/../../scripts/fetch-beta10-fonts" .

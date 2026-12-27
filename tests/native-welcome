@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+test "$(id -u)" != 0
+profile=$(mktemp -d)
+trap 'rm -rf -- "$profile"' EXIT
+export HOME=$profile XDG_CONFIG_HOME=$profile/config XDG_CACHE_HOME=$profile/cache
+flags=${GTK_FLAGS:-$(pkg-config --cflags --libs gtk+-3.0)}
+cc -Wall -Wextra -Os tests/welcome.c -o "$profile/test-welcome" $flags
+NO_AT_BRIDGE=1 xvfb-run -a dbus-run-session -- "$profile/test-welcome"
