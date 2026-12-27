@@ -1,0 +1,37 @@
+name: Attach verified Oscara Beta 10 ISO
+on:
+  push:
+    tags: ['media-beta10']
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Restore the verified ISO from the 9I release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v xdelta3 >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install --no-install-recommends -y xdelta3
+          fi
+          curl -fLsS --retry 3 --proto '=https' --proto-redir '=https' -o base.iso https://github.com/OscaraDevOS/Oscara/releases/download/oscara-1.0-beta.9I/oscara-os-1.0-beta.9I-amd64.iso
+          echo '0114aa5ae7c47889c87780af864a94421d142c6a5159d961c9a8fdcb205d64ed  base.iso' | sha256sum -c -
+          cat media/part-* > transfer.xd
+          sha256sum -c media/transfer.sha256
+          xdelta3 -d -s base.iso transfer.xd oscara-os-1.0-beta.10-amd64.iso
+          cp media/ISO.sha256 ISO.sha256
+          sha256sum -c ISO.sha256
+      - name: Attach ISO and checksum to the existing draft only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/OscaraDevOS/Oscara/releases/499614850 --jq '.draft and .prerelease and (.tag_name == "oscara-1.0-beta.10") and (.assets | length == 0)')" = true
+          gh release upload oscara-1.0-beta.10 oscara-os-1.0-beta.10-amd64.iso ISO.sha256
